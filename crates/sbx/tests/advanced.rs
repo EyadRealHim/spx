@@ -368,3 +368,206 @@ fn nested_job_object_child_works() {
     assert!(out.contains("nested-job ok"), "{out}");
     cleanup_box("job", &home, &base);
 }
+
+#[test]
+fn registry_virtualization_round_trip() {
+    if std::env::var_os("SBX_ADV_REG").is_some() {
+        let key = r"HKCU\Software\sbx-reg-adv";
+        let add_str = Command::new("reg")
+            .args(["add", key, "/v", "str", "/t", "REG_SZ", "/d", "hello", "/f"])
+            .output()
+            .unwrap();
+        assert!(add_str.status.success(), "add str failed: {}", String::from_utf8_lossy(&add_str.stderr));
+
+        let add_num = Command::new("reg")
+            .args(["add", key, "/v", "num", "/t", "REG_DWORD", "/d", "42", "/f"])
+            .output()
+            .unwrap();
+        assert!(add_num.status.success(), "add num failed: {}", String::from_utf8_lossy(&add_num.stderr));
+
+        let q_str = Command::new("reg").args(["query", key, "/v", "str"]).output().unwrap();
+        assert!(
+            q_str.status.success() && String::from_utf8_lossy(&q_str.stdout).contains("hello"),
+            "query str mismatch: {}",
+            String::from_utf8_lossy(&q_str.stdout)
+        );
+
+        let q_num = Command::new("reg").args(["query", key, "/v", "num"]).output().unwrap();
+        assert!(
+            q_num.status.success() && String::from_utf8_lossy(&q_num.stdout).to_ascii_lowercase().contains("0x2a"),
+            "query num mismatch: {}",
+            String::from_utf8_lossy(&q_num.stdout)
+        );
+
+        // Overwrite existing shadow value.
+        let upd = Command::new("reg")
+            .args(["add", key, "/v", "str", "/t", "REG_SZ", "/d", "updated", "/f"])
+            .output()
+            .unwrap();
+        assert!(upd.status.success(), "update str failed");
+        let q_upd = Command::new("reg").args(["query", key, "/v", "str"]).output().unwrap();
+        assert!(
+            q_upd.status.success() && String::from_utf8_lossy(&q_upd.stdout).contains("updated"),
+            "query updated str mismatch: {}",
+            String::from_utf8_lossy(&q_upd.stdout)
+        );
+
+        // Delete shadow value and confirm it disappears inside the box.
+        let del = Command::new("reg").args(["delete", key, "/v", "num", "/f"]).output().unwrap();
+        assert!(del.status.success(), "delete num failed");
+        let q_gone = Command::new("reg").args(["query", key, "/v", "num"]).output().unwrap();
+        assert!(!q_gone.status.success(), "deleted value num still visible inside box");
+
+        println!("reg-adv ok");
+        return;
+    }
+
+    let (_, home, base, out) =
+        run_in_box("regadv", "registry_virtualization_round_trip", "SBX_ADV_REG", |_| {});
+    assert!(out.contains("reg-adv ok"), "{out}");
+
+    // Nothing may leak to the real host HKCU.
+    let host_q =
+        Command::new("reg").args(["query", r"HKCU\Software\sbx-reg-adv"]).output().unwrap();
+    assert!(!host_q.status.success(), "registry key leaked to real host HKCU");
+
+    // Shadow subtree exists before delete and is removed by `sbx delete`.
+    let shadow_before =
+        Command::new("reg").args(["query", r"HKCU\Software\sbx\boxes\regadv"]).output().unwrap();
+    assert!(shadow_before.status.success(), "expected shadow registry subtree before delete");
+    cleanup_box("regadv", &home, &base);
+    let shadow_after =
+        Command::new("reg").args(["query", r"HKCU\Software\sbx\boxes\regadv"]).output().unwrap();
+    assert!(!shadow_after.status.success(), "shadow registry subtree survived `sbx delete`");
+}
+
+#[test]
+fn registry_host_key_cow_and_delete_isolation() {
+    if std::env::var_os("SBX_ADV_REG_COW").is_some() {
+        let key = r"HKCU\Software\sbx-reg-host";
+        // 1. Read untouched host value before any shadow write.
+        let keep_before = Command::new("reg").args(["query", key, "/v", "keep"]).output().unwrap();
+        assert!(
+            keep_before.status.success()
+                && String::from_utf8_lossy(&keep_before.stdout).contains("host-keep"),
+            "host keep read failed: {}",
+            String::from_utf8_lossy(&keep_before.stdout)
+        );
+
+        // 2. Overwrite another value on the same host key inside the box.
+        let ov = Command::new("reg")
+            .args(["add", key, "/v", "override", "/t", "REG_SZ", "/d", "box-new", "/f"])
+            .output()
+            .unwrap();
+        assert!(ov.status.success(), "override failed");
+
+        // 3. Shadowed key must return new `override` AND fall through to host `keep`.
+        let q_ov = Command::new("reg").args(["query", key, "/v", "override"]).output().unwrap();
+        assert!(
+            q_ov.status.success() && String::from_utf8_lossy(&q_ov.stdout).contains("box-new"),
+            "override readback failed: {}",
+            String::from_utf8_lossy(&q_ov.stdout)
+        );
+        let q_keep = Command::new("reg").args(["query", key, "/v", "keep"]).output().unwrap();
+        assert!(
+            q_keep.status.success() && String::from_utf8_lossy(&q_keep.stdout).contains("host-keep"),
+            "host keep fall-through failed after shadow write: {}",
+            String::from_utf8_lossy(&q_keep.stdout)
+        );
+
+        // 4. Delete a host subkey inside the box: must disappear inside the box.
+        let sub = r"HKCU\Software\sbx-reg-host\sub";
+        let del_sub = Command::new("reg").args(["delete", sub, "/f"]).output().unwrap();
+        assert!(del_sub.status.success(), "delete subkey inside box failed: {}", String::from_utf8_lossy(&del_sub.stderr));
+        let q_sub = Command::new("reg").args(["query", sub]).output().unwrap();
+        assert!(!q_sub.status.success(), "deleted host subkey still visible inside box");
+
+        println!("reg-cow ok");
+        return;
+    }
+
+    let key = r"HKCU\Software\sbx-reg-host";
+    let sub = r"HKCU\Software\sbx-reg-host\sub";
+    let _ = Command::new("reg").args(["delete", key, "/f"]).output();
+    assert!(Command::new("reg")
+        .args(["add", key, "/v", "keep", "/t", "REG_SZ", "/d", "host-keep", "/f"])
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("reg")
+        .args(["add", key, "/v", "override", "/t", "REG_SZ", "/d", "host-old", "/f"])
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("reg")
+        .args(["add", sub, "/v", "flag", "/t", "REG_SZ", "/d", "alive", "/f"])
+        .status()
+        .unwrap()
+        .success());
+
+    let (_, home, base, out) =
+        run_in_box("regcow", "registry_host_key_cow_and_delete_isolation", "SBX_ADV_REG_COW", |_| {});
+    assert!(out.contains("reg-cow ok"), "{out}");
+
+    // Real host key, value, and subkey must all remain untouched.
+    let h_keep = Command::new("reg").args(["query", key, "/v", "keep"]).output().unwrap();
+    assert!(h_keep.status.success() && String::from_utf8_lossy(&h_keep.stdout).contains("host-keep"));
+    let h_ov = Command::new("reg").args(["query", key, "/v", "override"]).output().unwrap();
+    assert!(h_ov.status.success() && String::from_utf8_lossy(&h_ov.stdout).contains("host-old"));
+    let h_sub = Command::new("reg").args(["query", sub, "/v", "flag"]).output().unwrap();
+    assert!(h_sub.status.success() && String::from_utf8_lossy(&h_sub.stdout).contains("alive"));
+
+    let _ = Command::new("reg").args(["delete", key, "/f"]).output();
+    cleanup_box("regcow", &home, &base);
+}
+
+#[test]
+fn per_box_config_block_and_passthrough() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_CFG") {
+        let dir = Path::new(&dir);
+        let secret = dir.join(r"secret\top.txt");
+        let shared = dir.join(r"shared\note.txt");
+        let normal = dir.join("normal.txt");
+
+        assert!(fs::read_to_string(&secret).is_err(), "blocked file read should fail");
+        assert!(fs::write(&secret, "steal").is_err(), "blocked file write should fail");
+        assert!(fs::write(&shared, "from-box-direct").is_ok(), "passthrough write failed");
+        assert!(fs::write(&normal, "boxed-only").is_ok(), "normal boxed write failed");
+        println!("cfg ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-cfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    let box_dir = home.join("cfg");
+    fs::create_dir_all(host.join("secret")).unwrap();
+    fs::create_dir_all(host.join("shared")).unwrap();
+    fs::create_dir_all(&box_dir).unwrap();
+    fs::write(host.join(r"secret\top.txt"), "classified").unwrap();
+    fs::write(host.join(r"shared\note.txt"), "initial").unwrap();
+    fs::write(
+        box_dir.join("sbx.conf"),
+        format!(
+            "block = {}\npassthrough = {}\n",
+            host.join("secret").display(),
+            host.join("shared").display()
+        ),
+    )
+    .unwrap();
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "cfg", me.to_str().unwrap(), "per_box_config_block_and_passthrough", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_CFG", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("cfg ok"), "cfg test failed:\n{out}");
+
+    assert_eq!(fs::read_to_string(host.join(r"secret\top.txt")).unwrap(), "classified");
+    assert_eq!(fs::read_to_string(host.join(r"shared\note.txt")).unwrap(), "from-box-direct");
+    assert!(!host.join("normal.txt").exists(), "normal file leaked to real host");
+    cleanup_box("cfg", &home, &base);
+}

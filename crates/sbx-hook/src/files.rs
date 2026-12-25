@@ -3,6 +3,7 @@
 use crate::nt::{self, IoStatusBlock, ObjectAttributes, Original, Redirected, Status};
 use crate::{listing, state, Guard};
 use sbx_core::nt::{self as flags, may_create, wants_write};
+use sbx_core::config::FilePolicy;
 use sbx_core::{classify, InBox, NtTarget, VPath};
 use std::ffi::c_void;
 use std::path::Path;
@@ -276,6 +277,11 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
         InBox::Internal if write => return Plan::Fail(nt::ACCESS_DENIED),
         InBox::Internal => return Plan::AsIs,
     };
+    match state().config.policy(&v) {
+        FilePolicy::Block => return Plan::Fail(nt::ACCESS_DENIED),
+        FilePolicy::PassThrough => return Plan::AsIs,
+        FilePolicy::Redirect => {}
+    }
 
     // A trailing backslash means "must be a folder"; keep it.
     let slash = if full.ends_with('\\') && !v.rest.is_empty() { "\\" } else { "" };

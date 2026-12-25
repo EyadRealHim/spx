@@ -110,7 +110,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [x] P2.3 Start programs that exist only inside the box (verified in `e2e.rs`)
 - [x] P2.4 Normalize short (8.3) names (shadow-first `FindFirstFileW` expansion passing on real Windows)
 - [ ] P2.5 32-bit programs (second hook DLL)
-- [~] P2.6 Virtualize the registry instead of blocking writes (Step 2: `sbx-hook::registry` shadow-key CoW redirection + e2e checks)
+- [x] P2.6 Virtualize the registry instead of blocking writes (CoW read-through, key whiteouts, `NtOpenKeyEx`, cleanup on `sbx delete`; verified on Windows)
 - [x] P2.7 Drop cached folder listings when a handle is closed by `DuplicateHandle` (verified in `e2e.rs`)
 
 ### Phase 3: real security
@@ -120,5 +120,5 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [ ] P3.4 Minifilter driver for file enforcement
 
 ### Phase 4: usability
-- [ ] P4.1 Per-box config file (blocked paths, pass-through paths)
+- [x] P4.1 Per-box config file (`sbx.conf`: `block` and `passthrough` rules + unit and integration tests)
 - [ ] P4.2 GUI

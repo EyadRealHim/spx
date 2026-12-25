@@ -89,6 +89,16 @@ impl RegLayout {
         Some(format!(r"{}\keys\{tail}", self.root))
     }
 
+    /// Marker key path recording that a real host key was deleted inside the box.
+    pub fn deleted_key(&self, nt_path: &str) -> Option<String> {
+        let norm = normalize_nt_key(nt_path)?;
+        let tail = strip_prefix_ci(&norm, NT_REGISTRY_PREFIX)?;
+        if tail.is_empty() {
+            return None;
+        }
+        Some(format!(r"{}\deleted\{tail}", self.root))
+    }
+
     /// Classify how an NT registry key path relates to this box.
     pub fn locate(&self, nt_path: &str) -> InReg {
         let Some(norm) = normalize_nt_key(nt_path) else {
@@ -212,5 +222,16 @@ mod tests {
         );
         assert_eq!(box_root_for_sid(&sid, r"bad\name"), None);
         assert_eq!(box_root_for_sid("", "demo"), None);
+    }
+
+    #[test]
+    fn maps_deleted_key_markers() {
+        let reg = RegLayout::new(ROOT);
+        let host = r"\REGISTRY\USER\S-1-5-21-1000\Software\Acme";
+        let marker = reg.deleted_key(host).expect("deleted marker");
+        assert_eq!(marker, format!(r"{ROOT}\deleted\USER\S-1-5-21-1000\Software\Acme"));
+        assert_eq!(reg.locate(&marker), InReg::Internal);
+        assert_eq!(reg.deleted_key(r"\REGISTRY\"), None);
+        assert_eq!(reg.deleted_key(r"HKCU\Software\Acme"), None);
     }
 }

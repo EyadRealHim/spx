@@ -55,7 +55,15 @@ pub fn list() -> Result<(), String> {
 pub fn delete(name: &str) -> Result<(), String> {
     let path = existing(name)?;
     // Does not follow links out of the box.
-    fs::remove_dir_all(&path).map_err(fail("cannot delete (is it still running?)", &path))
+    fs::remove_dir_all(&path).map_err(fail("cannot delete (is it still running?)", &path))?;
+    // Best-effort cleanup of the box's virtual registry subtree.
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("reg")
+            .args(["delete", &format!(r"HKCU\Software\sbx\boxes\{name}"), "/f"])
+            .output();
+    }
+    Ok(())
 }
 
 /// Visit everything below `dir` as `(path on the real disk, path in the box)`.

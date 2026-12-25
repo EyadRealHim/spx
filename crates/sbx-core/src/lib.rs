@@ -1,6 +1,7 @@
 //! Platform-independent rules of the sandbox: how paths map into a box,
 //! what counts as a write, and how folder listings are merged.
 
+pub mod config;
 pub mod dirinfo;
 pub mod registry;
 #[cfg(windows)]

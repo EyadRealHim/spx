@@ -11,6 +11,7 @@ mod nt;
 mod process;
 mod registry;
 
+use sbx_core::config::{BoxConfig, CONFIG_FILE};
 use sbx_core::BoxLayout;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStringExt;
@@ -23,6 +24,7 @@ use windows_sys::Win32::System::Threading::{TlsAlloc, TlsGetValue, TlsSetValue, 
 
 pub(crate) struct State {
     pub layout: BoxLayout,
+    pub config: BoxConfig,
     /// NUL-terminated path of this DLL, for injecting into child processes.
     pub dll: Vec<u16>,
 }
@@ -76,7 +78,9 @@ unsafe fn attach(module: HINSTANCE) -> Result<(), String> {
     let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
     let (root, _) = path.rsplit_once('\\').ok_or("bad module path")?;
     let dll = path.encode_utf16().chain([0]).collect();
-    STATE.set(State { layout: BoxLayout::new(root), dll }).map_err(|_| "attached twice")?;
+    let cfg_path = format!(r"{root}\{CONFIG_FILE}");
+    let config = std::fs::read_to_string(&cfg_path).map(|s| BoxConfig::parse(&s)).unwrap_or_default();
+    STATE.set(State { layout: BoxLayout::new(root), config, dll }).map_err(|_| "attached twice")?;
 
     let index = TlsAlloc();
     if index == TLS_OUT_OF_INDEXES {

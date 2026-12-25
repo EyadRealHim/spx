@@ -28,15 +28,20 @@ type CreateKey = unsafe extern "system" fn(
     *mut u32,
 ) -> Status;
 type OpenKey = unsafe extern "system" fn(*mut HANDLE, u32, *const ObjectAttributes) -> Status;
+type OpenKeyEx = unsafe extern "system" fn(*mut HANDLE, u32, *const ObjectAttributes, u32) -> Status;
 type QueryKey = unsafe extern "system" fn(HANDLE, u32, *mut u8, u32, *mut u32) -> Status;
 type SetValue =
     unsafe extern "system" fn(HANDLE, *const UnicodeString, u32, u32, *const c_void, u32) -> Status;
+type QueryValue =
+    unsafe extern "system" fn(HANDLE, *const UnicodeString, u32, *mut c_void, u32, *mut u32) -> Status;
 type DeleteKey = unsafe extern "system" fn(HANDLE) -> Status;
 type KeyName = unsafe extern "system" fn(HANDLE, *const UnicodeString) -> Status;
 
 static CREATE_KEY: Original<CreateKey> = Original::empty();
 static OPEN_KEY: Original<OpenKey> = Original::empty();
+static OPEN_KEY_EX: Original<OpenKeyEx> = Original::empty();
 static SET_VALUE: Original<SetValue> = Original::empty();
+static QUERY_VALUE: Original<QueryValue> = Original::empty();
 static DELETE_KEY: Original<DeleteKey> = Original::empty();
 static DELETE_VALUE: Original<KeyName> = Original::empty();
 static RENAME_KEY: Original<KeyName> = Original::empty();
@@ -47,7 +52,9 @@ static QUERY_KEY_FN: OnceLock<Option<QueryKey>> = OnceLock::new();
 pub unsafe fn install() -> Result<(), String> {
     CREATE_KEY.hook("ntdll.dll", "NtCreateKey", create_key)?;
     OPEN_KEY.hook("ntdll.dll", "NtOpenKey", open_key)?;
+    let _ = OPEN_KEY_EX.hook("ntdll.dll", "NtOpenKeyEx", open_key_ex);
     SET_VALUE.hook("ntdll.dll", "NtSetValueKey", set_value)?;
+    QUERY_VALUE.hook("ntdll.dll", "NtQueryValueKey", query_value)?;
     DELETE_KEY.hook("ntdll.dll", "NtDeleteKey", delete_key)?;
     DELETE_VALUE.hook("ntdll.dll", "NtDeleteValueKey", delete_value)?;
     RENAME_KEY.hook("ntdll.dll", "NtRenameKey", rename_key)
@@ -189,6 +196,65 @@ unsafe fn ensure_parents(shadow_path: &str) -> Result<(), Status> {
     Ok(())
 }
 
+unsafe fn base_object_attributes() -> ObjectAttributes {
+    ObjectAttributes {
+        length: std::mem::size_of::<ObjectAttributes>() as u32,
+        root_directory: std::ptr::null_mut(),
+        object_name: std::ptr::null(),
+        attributes: 0x0000_0040, // OBJ_CASE_INSENSITIVE
+        security_descriptor: std::ptr::null(),
+        security_qos: std::ptr::null(),
+    }
+}
+
+unsafe fn is_key_deleted(layout: &RegLayout, full: &str) -> bool {
+    let Some(marker) = layout.deleted_key(full) else { return false };
+    let base = base_object_attributes();
+    let Some(redir) = Redirected::new(&base, &marker) else { return false };
+    let mut h: HANDLE = std::ptr::null_mut();
+    let status = OPEN_KEY.get()(&mut h, 0x0002_0019 /* KEY_READ */, &redir.attributes);
+    if status >= 0 && !h.is_null() {
+        CloseHandle(h);
+        return true;
+    }
+    false
+}
+
+unsafe fn mark_deleted_key(layout: &RegLayout, real: &str) {
+    let Some(marker) = layout.deleted_key(real) else { return };
+    if ensure_parents(&marker).is_err() {
+        return;
+    }
+    let base = base_object_attributes();
+    let Some(redir) = Redirected::new(&base, &marker) else { return };
+    let mut h: HANDLE = std::ptr::null_mut();
+    let mut disp = 0u32;
+    let status = CREATE_KEY.get()(
+        &mut h,
+        0x0002_0019 | 0x0004,
+        &redir.attributes,
+        0,
+        std::ptr::null(),
+        0,
+        &mut disp,
+    );
+    if status >= 0 && !h.is_null() {
+        CloseHandle(h);
+    }
+}
+
+unsafe fn clear_deleted_key(layout: &RegLayout, full: &str) {
+    let Some(marker) = layout.deleted_key(full) else { return };
+    let base = base_object_attributes();
+    let Some(redir) = Redirected::new(&base, &marker) else { return };
+    let mut h: HANDLE = std::ptr::null_mut();
+    let status = OPEN_KEY.get()(&mut h, 0x0001_0000 /* DELETE */, &redir.attributes);
+    if status >= 0 && !h.is_null() {
+        let _ = DELETE_KEY.get()(h);
+        CloseHandle(h);
+    }
+}
+
 unsafe extern "system" fn create_key(
     handle: *mut HANDLE,
     access: u32,
@@ -210,31 +276,72 @@ unsafe extern "system" fn create_key(
             if let Err(status) = ensure_parents(&shadow) {
                 return status;
             }
+            clear_deleted_key(layout, &full);
             let Some(redir) = Redirected::new(oa, &shadow) else { return nt::NAME_INVALID };
             CREATE_KEY.get()(handle, access, &redir.attributes, title, class, options, disposition)
         }
     }
 }
 
-unsafe extern "system" fn open_key(
+unsafe fn open_key_with(
     handle: *mut HANDLE,
     access: u32,
     oa: *const ObjectAttributes,
+    options: Option<u32>,
 ) -> Status {
-    let call = |oa| OPEN_KEY.get()(handle, access, oa);
+    let call = |oa| match options {
+        Some(opts) => OPEN_KEY_EX.get()(handle, access, oa, opts),
+        None => OPEN_KEY.get()(handle, access, oa),
+    };
     let Some(_guard) = Guard::enter() else { return call(oa) };
     let Some(layout) = reg_layout() else { return call(oa) };
     let Some(full) = resolve_oa(oa) else { return call(oa) };
     let write = wants_write(access);
     match layout.locate(&full) {
         InReg::Internal if write => nt::ACCESS_DENIED,
-        InReg::Internal | InReg::Mirrored(_) => call(oa),
+        InReg::Internal => call(oa),
+        InReg::Mirrored(real) => {
+            let status = call(oa);
+            if status != nt::NAME_NOT_FOUND || is_key_deleted(layout, &real) {
+                return status;
+            }
+            let base = base_object_attributes();
+            let Some(host_redir) = Redirected::new(&base, &real) else { return status };
+            if !write {
+                return call(&host_redir.attributes);
+            }
+            let mut probe: HANDLE = std::ptr::null_mut();
+            let exists = OPEN_KEY.get()(&mut probe, 0x0002_0019 /* KEY_READ */, &host_redir.attributes);
+            if exists >= 0 && !probe.is_null() {
+                CloseHandle(probe);
+            } else {
+                return nt::NAME_NOT_FOUND;
+            }
+            let Some(shadow) = layout.shadow(&real) else { return nt::ACCESS_DENIED };
+            if let Err(e) = ensure_parents(&shadow) {
+                return e;
+            }
+            let Some(shadow_redir) = Redirected::new(&base, &shadow) else { return nt::NAME_INVALID };
+            let mut disp = 0u32;
+            CREATE_KEY.get()(
+                handle,
+                access,
+                &shadow_redir.attributes,
+                0,
+                std::ptr::null(),
+                options.unwrap_or(0),
+                &mut disp,
+            )
+        }
         InReg::Outside => {
             let Some(shadow) = layout.shadow(&full) else { return call(oa) };
             let Some(redir) = Redirected::new(oa, &shadow) else { return nt::NAME_INVALID };
-            let status = OPEN_KEY.get()(handle, access, &redir.attributes);
+            let status = call(&redir.attributes);
             if status != nt::NAME_NOT_FOUND {
                 return status;
+            }
+            if is_key_deleted(layout, &full) {
+                return nt::NAME_NOT_FOUND;
             }
             if !write {
                 return call(oa);
@@ -252,9 +359,34 @@ unsafe extern "system" fn open_key(
                 return e;
             }
             let mut disp = 0u32;
-            CREATE_KEY.get()(handle, access, &redir.attributes, 0, std::ptr::null(), 0, &mut disp)
+            CREATE_KEY.get()(
+                handle,
+                access,
+                &redir.attributes,
+                0,
+                std::ptr::null(),
+                options.unwrap_or(0),
+                &mut disp,
+            )
         }
     }
+}
+
+unsafe extern "system" fn open_key(
+    handle: *mut HANDLE,
+    access: u32,
+    oa: *const ObjectAttributes,
+) -> Status {
+    open_key_with(handle, access, oa, None)
+}
+
+unsafe extern "system" fn open_key_ex(
+    handle: *mut HANDLE,
+    access: u32,
+    oa: *const ObjectAttributes,
+    options: u32,
+) -> Status {
+    open_key_with(handle, access, oa, Some(options))
 }
 
 unsafe extern "system" fn set_value(
@@ -274,10 +406,46 @@ unsafe extern "system" fn set_value(
     }
 }
 
+unsafe extern "system" fn query_value(
+    handle: HANDLE,
+    name: *const UnicodeString,
+    info_class: u32,
+    info: *mut c_void,
+    length: u32,
+    result_length: *mut u32,
+) -> Status {
+    let call = |h| QUERY_VALUE.get()(h, name, info_class, info, length, result_length);
+    let Some(_guard) = Guard::enter() else { return call(handle) };
+    let status = call(handle);
+    if status != nt::NAME_NOT_FOUND {
+        return status;
+    }
+    let Some(layout) = reg_layout() else { return status };
+    let Some(InReg::Mirrored(real)) = key_in_reg(handle) else { return status };
+    if is_key_deleted(layout, &real) {
+        return status;
+    }
+    let base = base_object_attributes();
+    let Some(redir) = Redirected::new(&base, &real) else { return status };
+    let mut host_h: HANDLE = std::ptr::null_mut();
+    let open_status = OPEN_KEY.get()(&mut host_h, 0x0002_0019 /* KEY_READ */, &redir.attributes);
+    if open_status < 0 || host_h.is_null() {
+        return status;
+    }
+    let host_status = call(host_h);
+    CloseHandle(host_h);
+    host_status
+}
+
 unsafe extern "system" fn delete_key(handle: HANDLE) -> Status {
     let Some(_guard) = Guard::enter() else { return DELETE_KEY.get()(handle) };
     match key_in_reg(handle) {
-        Some(InReg::Mirrored(_)) => DELETE_KEY.get()(handle),
+        Some(InReg::Mirrored(real)) => {
+            if let Some(layout) = reg_layout() {
+                mark_deleted_key(layout, &real);
+            }
+            DELETE_KEY.get()(handle)
+        }
         _ => nt::ACCESS_DENIED,
     }
 }
