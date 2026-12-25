@@ -39,6 +39,9 @@ fn normalize_prefix(raw: &str) -> Option<String> {
     let drive = (b[0] as char).to_ascii_uppercase();
     let rest = s[2..].replace('/', "\\");
     let rest = rest.trim_matches('\\');
+    if rest.split('\\').any(|seg| seg == "..") {
+        return None;
+    }
     if rest.is_empty() {
         Some(format!("{drive}:\\"))
     } else {
