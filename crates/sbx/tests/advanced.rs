@@ -1105,3 +1105,199 @@ fn network_block_denies_socket_creation() {
     assert!(run.status.success() && out.contains("netblk ok"), "netblk test failed:\n{out}");
     cleanup_box("netblk", &home, &base);
 }
+
+#[test]
+fn network_allow_override_via_cli() {
+    if std::env::var_os("SBX_ADV_NETALLOW").is_some() {
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0");
+        assert!(udp.is_ok(), "UdpSocket::bind failed after flipping network to allow: {udp:?}");
+        println!("netallow ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-netallow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+
+    assert!(sbx(&["config", "netallow", "network", "block"]).status.success());
+    assert!(sbx(&["config", "netallow", "network", "allow"]).status.success());
+    let st = sbx(&["status", "netallow"]);
+    assert!(String::from_utf8_lossy(&st.stdout).contains("network: allowed"));
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "netallow", me.to_str().unwrap(), "network_allow_override_via_cli", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_NETALLOW", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("netallow ok"), "netallow test failed:\n{out}");
+    cleanup_box("netallow", &home, &base);
+}
+
+#[test]
+fn cli_configured_block_and_passthrough_combined() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_COMBO") {
+        let dir = Path::new(&dir);
+        assert!(fs::read(dir.join(r"secret\key.txt")).is_err(), "blocked read succeeded");
+        assert!(fs::write(dir.join(r"secret\key.txt"), "bad").is_err(), "blocked write succeeded");
+        assert!(!names(dir).contains(&"secret".to_string()), "blocked dir visible in listing");
+        assert!(fs::write(dir.join(r"shared\out.txt"), "direct").is_ok(), "passthrough write failed");
+        assert!(fs::write(dir.join("normal.txt"), "boxed").is_ok(), "normal write failed");
+        println!("combo ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-combo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(host.join("secret")).unwrap();
+    fs::create_dir_all(host.join("shared")).unwrap();
+    fs::write(host.join(r"secret\key.txt"), "top-secret").unwrap();
+
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "combo", "block", host.join("secret").to_str().unwrap()]).status.success());
+    assert!(sbx(&["config", "combo", "passthrough", host.join("shared").to_str().unwrap()]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "combo", me.to_str().unwrap(), "cli_configured_block_and_passthrough_combined", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_COMBO", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("combo ok"), "combo failed:\n{out}");
+
+    assert_eq!(fs::read_to_string(host.join(r"secret\key.txt")).unwrap(), "top-secret");
+    assert_eq!(fs::read_to_string(host.join(r"shared\out.txt")).unwrap(), "direct");
+    assert!(!host.join("normal.txt").exists());
+    cleanup_box("combo", &home, &base);
+}
+
+#[test]
+fn registry_state_persists_across_runs_in_same_box() {
+    if let Some(phase) = std::env::var_os("SBX_ADV_REG_PERSIST") {
+        let key = r"HKCU\Software\sbx-reg-persist";
+        if phase == "write" {
+            let ok = Command::new("reg")
+                .args(["add", key, "/v", "step", "/t", "REG_SZ", "/d", "saved-in-run-1", "/f"])
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            println!("persist-write ok");
+        } else {
+            let q = Command::new("reg").args(["query", key, "/v", "step"]).output().unwrap();
+            assert!(
+                q.status.success() && String::from_utf8_lossy(&q.stdout).contains("saved-in-run-1"),
+                "registry value did not persist across runs: {}",
+                String::from_utf8_lossy(&q.stdout)
+            );
+            println!("persist-read ok");
+        }
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-regp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+
+    let run1 = Command::new(sbx_exe())
+        .args(["run", "regp", me.to_str().unwrap(), "registry_state_persists_across_runs_in_same_box", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_REG_PERSIST", "write")
+        .output()
+        .unwrap();
+    assert!(run1.status.success() && String::from_utf8_lossy(&run1.stdout).contains("persist-write ok"));
+
+    let run2 = Command::new(sbx_exe())
+        .args(["run", "regp", me.to_str().unwrap(), "registry_state_persists_across_runs_in_same_box", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_REG_PERSIST", "read")
+        .output()
+        .unwrap();
+    assert!(run2.status.success() && String::from_utf8_lossy(&run2.stdout).contains("persist-read ok"));
+
+    let host_q = Command::new("reg").args(["query", r"HKCU\Software\sbx-reg-persist"]).output().unwrap();
+    assert!(!host_q.status.success(), "persistent box registry key leaked to real HKCU");
+    cleanup_box("regp", &home, &base);
+}
+
+#[test]
+fn status_counts_new_modified_and_deleted_accurately() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_COUNTS") {
+        let dir = Path::new(&dir);
+        fs::write(dir.join("new.txt"), "n").unwrap();
+        fs::write(dir.join("mod.txt"), "changed").unwrap();
+        fs::remove_file(dir.join("del.txt")).unwrap();
+        println!("counts ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-counts-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    fs::write(host.join("mod.txt"), "original").unwrap();
+    fs::write(host.join("del.txt"), "remove-me").unwrap();
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "cntbox", me.to_str().unwrap(), "status_counts_new_modified_and_deleted_accurately", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_COUNTS", &host)
+        .output()
+        .unwrap();
+    assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).contains("counts ok"));
+
+    let st = Command::new(sbx_exe()).args(["status", "cntbox"]).env("SBX_HOME", &home).output().unwrap();
+    let out = String::from_utf8_lossy(&st.stdout);
+    assert!(st.status.success() && out.contains("1 new, 1 modified, 1 deleted"), "unexpected status:\n{out}");
+    cleanup_box("cntbox", &home, &base);
+}
+
+#[test]
+fn network_block_propagates_to_child_process() {
+    if let Some(mode) = std::env::var_os("SBX_ADV_NETCHILD") {
+        if mode == "child" {
+            let udp = std::net::UdpSocket::bind("127.0.0.1:0");
+            assert!(udp.is_err(), "child process unexpectedly bound UDP socket with network=block");
+            println!("netchild ok");
+        } else {
+            let me = std::env::current_exe().unwrap();
+            let out = Command::new(me)
+                .args(["network_block_propagates_to_child_process", "--exact", "--nocapture"])
+                .env("SBX_ADV_NETCHILD", "child")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success() && String::from_utf8_lossy(&out.stdout).contains("netchild ok"),
+                "child check failed: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            println!("netparent ok");
+        }
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-netchild-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "netchild", "network", "block"]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "netchild", me.to_str().unwrap(), "network_block_propagates_to_child_process", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_NETCHILD", "parent")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("netparent ok"), "netchild test failed:\n{out}");
+    cleanup_box("netchild", &home, &base);
+}

@@ -208,4 +208,28 @@ mod tests {
         let allowed = BoxConfig::parse("network = block\nnetwork = allow");
         assert!(!allowed.block_network);
     }
+
+    #[test]
+    fn handles_spaces_aliases_and_malformed_config_lines() {
+        let cfg = BoxConfig::parse(
+            r#"
+            # leading comment
+            block = "C:\Program Files\Secret App\"
+            open = "D:/Shared Data/"
+            network = deny
+            =
+            block =
+            network =
+            network = unknown_value
+            "#,
+        );
+        assert!(cfg.block_network);
+        assert_eq!(cfg.policy(&VPath::new('C', r"program files\secret app\db.sqlite")), FilePolicy::Block);
+        assert_eq!(cfg.policy(&VPath::new('D', r"shared data\cache.bin")), FilePolicy::PassThrough);
+        assert!(cfg.may_block_in(&VPath::new('C', r"Program Files")));
+        assert!(!cfg.may_block_in(&VPath::new('C', r"Program Files (x86)")));
+
+        assert!(!BoxConfig::parse("network = off\nnetwork = on").block_network);
+        assert!(BoxConfig::parse("network = off").block_network);
+    }
 }

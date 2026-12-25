@@ -132,4 +132,21 @@ mod tests {
         assert_eq!(integrity_name(MEDIUM_INTEGRITY_RID), "medium");
         assert_eq!(integrity_name(HIGH_INTEGRITY_RID), "high");
     }
+
+    #[test]
+    fn checks_boundary_rights_and_integrity_thresholds() {
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        assert!(should_block_open_process(10, 20, SYNCHRONIZE | PROCESS_VM_WRITE));
+        assert!(should_block_open_process(10, 20, WRITE_DAC));
+        assert!(should_block_open_process(10, 20, WRITE_OWNER));
+        assert!(should_block_open_process(10, 20, GENERIC_WRITE));
+        assert!(should_block_open_thread(10, 20, WRITE_DAC));
+        assert!(should_block_open_thread(10, 20, GENERIC_ALL));
+        assert!(!should_block_open_thread(10, 10, GENERIC_ALL));
+
+        assert_eq!(integrity_name(LOW_INTEGRITY_RID - 1), "untrusted");
+        assert_eq!(integrity_name(MEDIUM_INTEGRITY_RID - 1), "low");
+        assert_eq!(integrity_name(HIGH_INTEGRITY_RID - 1), "medium");
+        assert_eq!(integrity_name(HIGH_INTEGRITY_RID + 0x1000), "high");
+    }
 }

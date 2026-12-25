@@ -258,4 +258,16 @@ mod tests {
         assert_eq!(anc.last().unwrap(), &format!(r"{ROOT}\deleted\USER"));
         assert!(reg.deleted_key_ancestors(r"HKCU\Software\Acme").is_empty());
     }
+
+    #[test]
+    fn handles_case_mixed_paths_and_minimal_sid() {
+        let reg = RegLayout::new(&ROOT.to_ascii_lowercase());
+        let upper = r"\REGISTRY\MACHINE\SOFTWARE\ACME\DEEP\KEY\";
+        let shadow = reg.shadow(upper).expect("shadow");
+        assert_eq!(
+            reg.locate(&shadow.to_ascii_lowercase()),
+            InReg::Mirrored(r"\REGISTRY\MACHINE\SOFTWARE\ACME\DEEP\KEY".to_string())
+        );
+        assert_eq!(format_sid(1, [0, 0, 0, 0, 0, 0], &[]), "S-1-0");
+    }
 }
