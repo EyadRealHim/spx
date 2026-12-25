@@ -208,14 +208,15 @@ unsafe fn base_object_attributes() -> ObjectAttributes {
 }
 
 unsafe fn is_key_deleted(layout: &RegLayout, full: &str) -> bool {
-    let Some(marker) = layout.deleted_key(full) else { return false };
     let base = base_object_attributes();
-    let Some(redir) = Redirected::new(&base, &marker) else { return false };
-    let mut h: HANDLE = std::ptr::null_mut();
-    let status = OPEN_KEY.get()(&mut h, 0x0002_0019 /* KEY_READ */, &redir.attributes);
-    if status >= 0 && !h.is_null() {
-        CloseHandle(h);
-        return true;
+    for marker in layout.deleted_key_ancestors(full) {
+        let Some(redir) = Redirected::new(&base, &marker) else { continue };
+        let mut h: HANDLE = std::ptr::null_mut();
+        let status = OPEN_KEY.get()(&mut h, 0x0002_0019 /* KEY_READ */, &redir.attributes);
+        if status >= 0 && !h.is_null() {
+            CloseHandle(h);
+            return true;
+        }
     }
     false
 }

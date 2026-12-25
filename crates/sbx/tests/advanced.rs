@@ -816,3 +816,96 @@ fn blocks_external_thread_hijack_open() {
     assert!(run.status.success() && out.contains("thread-guard ok"), "thread-guard failed:\n{out}");
     cleanup_box("thrguard", &home, &base);
 }
+
+#[test]
+fn registry_deleting_parent_hides_subkeys() {
+    if std::env::var_os("SBX_ADV_REG_TREE").is_some() {
+        let parent = r"HKCU\Software\sbx-reg-tree";
+        let child = r"HKCU\Software\sbx-reg-tree\child";
+        let del = Command::new("reg").args(["delete", parent, "/f"]).output().unwrap();
+        assert!(del.status.success(), "delete parent failed: {}", String::from_utf8_lossy(&del.stderr));
+        let q_parent = Command::new("reg").args(["query", parent]).output().unwrap();
+        assert!(!q_parent.status.success(), "deleted parent still visible inside box");
+        let q_child = Command::new("reg").args(["query", child]).output().unwrap();
+        assert!(!q_child.status.success(), "child under deleted parent still visible inside box");
+        println!("reg-tree ok");
+        return;
+    }
+
+    let parent = r"HKCU\Software\sbx-reg-tree";
+    let child = r"HKCU\Software\sbx-reg-tree\child";
+    let _ = Command::new("reg").args(["delete", parent, "/f"]).output();
+    assert!(Command::new("reg")
+        .args(["add", child, "/v", "v", "/t", "REG_SZ", "/d", "keep", "/f"])
+        .status()
+        .unwrap()
+        .success());
+
+    let (_, home, base, out) =
+        run_in_box("regtree", "registry_deleting_parent_hides_subkeys", "SBX_ADV_REG_TREE", |_| {});
+    assert!(out.contains("reg-tree ok"), "{out}");
+
+    let host_child = Command::new("reg").args(["query", child, "/v", "v"]).output().unwrap();
+    assert!(
+        host_child.status.success() && String::from_utf8_lossy(&host_child.stdout).contains("keep"),
+        "real host subkey was modified or deleted"
+    );
+    let _ = Command::new("reg").args(["delete", parent, "/f"]).output();
+    cleanup_box("regtree", &home, &base);
+}
+
+#[test]
+fn cli_validation_and_recover_force() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_REC") {
+        fs::write(Path::new(&dir).join("item.txt"), "from-box").unwrap();
+        println!("rec ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-rec-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+
+    // Invalid box names must be rejected.
+    let too_long = "a".repeat(41);
+    for bad in ["../escape", "bad name", too_long.as_str()] {
+        assert!(!sbx(&["files", bad]).status.success(), "expected rejection for box name '{bad}'");
+        assert!(!sbx(&["delete", bad]).status.success(), "expected rejection for delete '{bad}'");
+    }
+
+    // Run probe that writes item.txt inside box.
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "recbox", me.to_str().unwrap(), "cli_validation_and_recover_force", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_REC", &host)
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+
+    // Recover refuses to overwrite without --force, succeeds with --force.
+    let dest = base.join("out.txt");
+    fs::write(&dest, "existing").unwrap();
+    let src_arg = host.join("item.txt");
+    let no_force = sbx(&["recover", "recbox", src_arg.to_str().unwrap(), dest.to_str().unwrap()]);
+    assert!(!no_force.status.success(), "recover overwrote existing file without --force");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "existing");
+
+    let with_force = sbx(&["recover", "recbox", src_arg.to_str().unwrap(), dest.to_str().unwrap(), "--force"]);
+    assert!(with_force.status.success(), "recover --force failed");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "from-box");
+
+    // Empty box reports "no file changes".
+    let empty_dir = home.join("emptybox").join("drive");
+    fs::create_dir_all(&empty_dir).unwrap();
+    let empty_files = sbx(&["files", "emptybox"]);
+    assert!(
+        empty_files.status.success()
+            && String::from_utf8_lossy(&empty_files.stdout).contains("no file changes")
+    );
+
+    cleanup_box("emptybox", &home, &base);
+    cleanup_box("recbox", &home, &base);
+}

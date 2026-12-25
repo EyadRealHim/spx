@@ -99,6 +99,19 @@ impl RegLayout {
         Some(format!(r"{}\deleted\{tail}", self.root))
     }
 
+    /// Marker paths for `nt_path` and every ancestor key below `\REGISTRY\`.
+    /// Deleting a parent key hides all of its descendants inside the box.
+    pub fn deleted_key_ancestors(&self, nt_path: &str) -> Vec<String> {
+        let Some(norm) = normalize_nt_key(nt_path) else { return Vec::new() };
+        let Some(tail) = strip_prefix_ci(&norm, NT_REGISTRY_PREFIX) else { return Vec::new() };
+        let parts: Vec<&str> = tail.split('\\').filter(|p| !p.is_empty()).collect();
+        let mut out = Vec::with_capacity(parts.len());
+        for len in (1..=parts.len()).rev() {
+            out.push(format!(r"{}\deleted\{}", self.root, parts[..len].join("\\")));
+        }
+        out
+    }
+
     /// Classify how an NT registry key path relates to this box.
     pub fn locate(&self, nt_path: &str) -> InReg {
         let Some(norm) = normalize_nt_key(nt_path) else {
@@ -233,5 +246,16 @@ mod tests {
         assert_eq!(reg.locate(&marker), InReg::Internal);
         assert_eq!(reg.deleted_key(r"\REGISTRY\"), None);
         assert_eq!(reg.deleted_key(r"HKCU\Software\Acme"), None);
+    }
+
+    #[test]
+    fn deleted_key_ancestors_cover_parents() {
+        let reg = RegLayout::new(ROOT);
+        let host = r"\REGISTRY\USER\S-1-5-21-1000\Software\Acme\Sub";
+        let anc = reg.deleted_key_ancestors(host);
+        assert_eq!(anc[0], format!(r"{ROOT}\deleted\USER\S-1-5-21-1000\Software\Acme\Sub"));
+        assert_eq!(anc[1], format!(r"{ROOT}\deleted\USER\S-1-5-21-1000\Software\Acme"));
+        assert_eq!(anc.last().unwrap(), &format!(r"{ROOT}\deleted\USER"));
+        assert!(reg.deleted_key_ancestors(r"HKCU\Software\Acme").is_empty());
     }
 }
