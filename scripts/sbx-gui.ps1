@@ -656,7 +656,8 @@ function Show-PolicyDialog {
                     <ListBox.ContextMenu>
                         <ContextMenu>
                             <MenuItem x:Name="CtxRunBox" Header="Run Program..."/>
-                            <MenuItem x:Name="CtxExploreBox" Header="Explore in Explorer"/>
+                            <MenuItem x:Name="CtxExploreBox" Header="Explore Box Only"/>
+                            <MenuItem x:Name="CtxBrowseExplorer" Header="Browse in Explorer..."/>
                             <Separator/>
                             <MenuItem x:Name="CtxRenameBox" Header="Rename..."/>
                             <MenuItem x:Name="CtxDeleteBox" Header="Delete"/>
@@ -746,12 +747,15 @@ function Show-PolicyDialog {
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <Button x:Name="BtnBrowseUp" Grid.Column="0" Content="↑" Width="28" Height="28" Margin="0,0,6,0"
                                 Style="{StaticResource BtnIcon}" ToolTip="Parent folder"/>
                         <TextBox x:Name="TxtBrowsePath" Grid.Column="1" Height="28" FontSize="12" FontFamily="Consolas"/>
                         <Button x:Name="BtnBrowsePick" Grid.Column="2" Content="Folder..." Height="28" Margin="6,0,0,0"
                                 Style="{StaticResource BtnSubtle}" FontSize="12"/>
+                        <Button x:Name="BtnBrowseExplorer" Grid.Column="3" Content="Open in Explorer" Height="28" Margin="6,0,0,0"
+                                Style="{StaticResource BtnPrimary}" FontSize="12" ToolTip="Open this folder in Windows Explorer inside the box (browse host + box files)"/>
                     </Grid>
 
                     <ListBox x:Name="ListBrowse"
@@ -786,6 +790,7 @@ $BtnNewBox        = $window.FindName("BtnNewBox")
 $ListBoxes        = $window.FindName("ListBoxes")
 $CtxRunBox        = $window.FindName("CtxRunBox")
 $CtxExploreBox    = $window.FindName("CtxExploreBox")
+$CtxBrowseExplorer = $window.FindName("CtxBrowseExplorer")
 $CtxRenameBox     = $window.FindName("CtxRenameBox")
 $CtxDeleteBox     = $window.FindName("CtxDeleteBox")
 
@@ -817,6 +822,7 @@ $PanelBrowse      = $window.FindName("PanelBrowse")
 $BtnBrowseUp      = $window.FindName("BtnBrowseUp")
 $TxtBrowsePath    = $window.FindName("TxtBrowsePath")
 $BtnBrowsePick    = $window.FindName("BtnBrowsePick")
+$BtnBrowseExplorer = $window.FindName("BtnBrowseExplorer")
 $ListBrowse       = $window.FindName("ListBrowse")
 $CtxBrowseOpen    = $window.FindName("CtxBrowseOpen")
 $CtxBrowseReveal  = $window.FindName("CtxBrowseReveal")
@@ -1155,6 +1161,24 @@ function Recover-Path {
     }
 }
 
+function Browse-InExplorer {
+    param([string]$FolderPath = "")
+    $b = Selected-Box
+    if (-not $b) { return }
+    $target = if ($FolderPath) { $FolderPath.Trim() } else { $script:CurrentBrowsePath.Trim() }
+    if (-not $target -or -not (Test-Path -LiteralPath $target)) {
+        $target = [Environment]::GetFolderPath("Desktop")
+    }
+    $launchArgs = @("run", $b)
+    if ($MenuLowIl.IsChecked) { $launchArgs += "--low-il" }
+    $launchArgs += @("C:\Windows\explorer.exe", "/separate,/n,$target")
+    $argStr = ($launchArgs | ForEach-Object {
+        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    }) -join ' '
+    Start-Process -FilePath $SbxExe -ArgumentList $argStr | Out-Null
+    Set-Status "Opened '$target' in Windows Explorer inside '$b'."
+}
+
 function Open-BrowseSelection {
     $item = $ListBrowse.SelectedItem
     if (-not $item -or -not $item.Tag) { return }
@@ -1182,6 +1206,15 @@ $BtnMore.Add_Click({
 
 $CtxRunBox.Add_Click({ Run-ProgramInBox })
 $CtxExploreBox.Add_Click({ Explore-Box })
+$CtxBrowseExplorer.Add_Click({
+    $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+    $fb.Description = "Choose a folder to browse in Windows Explorer"
+    $fb.SelectedPath = $script:CurrentBrowsePath
+    if ($fb.ShowDialog() -eq "OK") {
+        $script:CurrentBrowsePath = $fb.SelectedPath
+        Browse-InExplorer $fb.SelectedPath
+    }
+})
 $CtxRenameBox.Add_Click({ Rename-SelectedBox })
 $CtxDeleteBox.Add_Click({ Delete-SelectedBox })
 
@@ -1231,6 +1264,7 @@ $BtnBrowseUp.Add_Click({
 $TxtBrowsePath.Add_KeyDown({
     if ($_.Key -eq "Return") { Update-BrowseView $TxtBrowsePath.Text }
 })
+$BtnBrowseExplorer.Add_Click({ Browse-InExplorer $TxtBrowsePath.Text })
 $BtnBrowsePick.Add_Click({
     $fb = New-Object System.Windows.Forms.FolderBrowserDialog
     $fb.SelectedPath = $script:CurrentBrowsePath
