@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn sbx_exe() -> PathBuf {
-    let me = std::env::current_exe().unwrap();
-    me.parent().unwrap().parent().unwrap().join("sbx.exe")
+    PathBuf::from(env!("CARGO_BIN_EXE_sbx"))
 }
 
 fn cleanup_box(name: &str, home: &Path, base: &Path) {
