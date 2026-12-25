@@ -116,7 +116,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 ### Phase 3: real security
 - [x] P3.1 Low-integrity + restricted token mode (`sbx run <box> --low-il <program>`) with `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` and child-inheritance tests
 - [x] P3.2 Block routes through other processes (user-mode: `NtOpenProcess`, `NtOpenThread`, cross-process `NtDuplicateObject` close/steal, and 12 privileged service named pipes blocked; `sbx doctor` added; full kernel/COM broker boundary deferred to P3.4)
-- [~] P3.3 Network rules per box (`network = block|allow` via `sbx config`, blocks `\Device\Afd` sockets & UNC reads/writes + test)
+- [x] P3.3 Network rules per box (user-mode: `network = block|allow` via `sbx config`, blocks `\Device\Afd`/`Tcp`/`Udp`/`RawIp`/`NSI`/`Ip`/`NetBT_Tcpip` & UNC reads/writes; per-host/port firewall deferred to P3.4)
 - [ ] P3.4 Minifilter driver for file enforcement
 
 ### Phase 4: usability

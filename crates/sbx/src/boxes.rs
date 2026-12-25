@@ -259,3 +259,42 @@ pub fn doctor() -> Result<(), String> {
     println!("blocked pipes: {}", sbx_core::security::BLOCKED_IPC_PIPES.join(", "));
     Ok(())
 }
+
+pub fn config_remove(name: &str, kind: &str, raw_path: &str) -> Result<(), String> {
+    let (canonical, prefix) = BoxConfig::validate_rule(kind, raw_path)?;
+    if canonical == "network" {
+        return Err("use 'sbx config <box> network allow' to turn off network blocking".into());
+    }
+    let path = existing(name)?.join(CONFIG_FILE);
+    let mut cfg = fs::read_to_string(&path).map(|s| BoxConfig::parse(&s)).unwrap_or_default();
+    if !cfg.remove_rule(canonical, &prefix) {
+        return Err(format!("no '{canonical} = {prefix}' rule found for '{name}'"));
+    }
+    let serialized = cfg.to_conf();
+    if serialized.is_empty() {
+        let _ = fs::remove_file(&path);
+    } else {
+        fs::write(&path, serialized).map_err(fail("cannot write", &path))?;
+    }
+    println!("removed {canonical} = {prefix} from '{name}'");
+    Ok(())
+}
+
+pub fn logs(name: &str) -> Result<(), String> {
+    let path = existing(name)?.join("sbx.log");
+    match fs::read_to_string(&path) {
+        Ok(text) if !text.is_empty() => {
+            print!("{text}");
+            Ok(())
+        }
+        Ok(_) => {
+            println!("(log for '{name}' is empty)");
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("no log file for '{name}'");
+            Ok(())
+        }
+        Err(e) => Err(fail("cannot read", &path)(e)),
+    }
+}

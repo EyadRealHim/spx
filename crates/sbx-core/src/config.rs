@@ -143,6 +143,30 @@ impl BoxConfig {
         let list = if kind == "block" { &self.block } else { &self.passthrough };
         list.iter().any(|p| p.eq_ignore_ascii_case(prefix))
     }
+
+    /// Remove a normalized `block` or `passthrough` rule (case-insensitively).
+    /// Returns `true` if a rule was removed.
+    pub fn remove_rule(&mut self, kind: &str, prefix: &str) -> bool {
+        let list = if kind == "block" { &mut self.block } else { &mut self.passthrough };
+        let before = list.len();
+        list.retain(|p| !p.eq_ignore_ascii_case(prefix));
+        list.len() < before
+    }
+
+    /// Serialize this configuration back to `sbx.conf` format.
+    pub fn to_conf(&self) -> String {
+        let mut out = String::new();
+        for p in &self.block {
+            out.push_str(&format!("block = {p}\n"));
+        }
+        for p in &self.passthrough {
+            out.push_str(&format!("passthrough = {p}\n"));
+        }
+        if self.block_network {
+            out.push_str("network = block\n");
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -255,5 +279,22 @@ mod tests {
         assert!(BoxConfig::validate_rule("passthrough", r"C:\a\..\b").is_err());
         assert!(BoxConfig::validate_rule("unknown", r"C:\a").is_err());
         assert!(BoxConfig::validate_rule("network", "bogus").is_err());
+    }
+
+    #[test]
+    fn removes_single_rule_without_touching_others() {
+        let mut cfg = BoxConfig::parse("block = C:\\A\nblock = C:\\B\npassthrough = D:\\Share\n");
+        assert!(cfg.remove_rule("block", r"c:\a"));
+        assert!(!cfg.remove_rule("block", r"C:\Missing"));
+        assert!(!cfg.has_rule("block", r"C:\A"));
+        assert!(cfg.has_rule("block", r"C:\B"));
+        assert!(cfg.has_rule("passthrough", r"D:\Share"));
+    }
+
+    #[test]
+    fn round_trips_config_through_to_conf() {
+        let cfg = BoxConfig::parse("block = C:\\Secret\npassthrough = D:\\Open\nnetwork = block\n");
+        let reparsed = BoxConfig::parse(&cfg.to_conf());
+        assert_eq!(reparsed, cfg);
     }
 }

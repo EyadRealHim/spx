@@ -1775,3 +1775,118 @@ fn low_integrity_blocks_privileged_pipes_too() {
     assert!(run.status.success() && out.contains("low-pipe ok"), "lowpipe failed:\n{out}");
     cleanup_box("lowpipe", &home, &base);
 }
+
+#[test]
+fn network_block_denies_tcp_listener_and_connect() {
+    if std::env::var_os("SBX_ADV_TCPBLK").is_some() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0");
+        assert!(listener.is_err(), "TcpListener::bind unexpectedly succeeded with network=block");
+        let stream = std::net::TcpStream::connect("127.0.0.1:9");
+        assert!(stream.is_err(), "TcpStream::connect unexpectedly succeeded with network=block");
+        println!("tcpblk ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-tcpblk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "tcpblk", "network", "block"]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "tcpblk", me.to_str().unwrap(), "network_block_denies_tcp_listener_and_connect", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_TCPBLK", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("tcpblk ok"), "tcpblk failed:\n{out}");
+    cleanup_box("tcpblk", &home, &base);
+}
+
+#[test]
+fn cli_config_remove_single_rule_keeps_others() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_RM_RULE") {
+        let dir = Path::new(&dir);
+        assert!(fs::read(dir.join(r"a\f.txt")).is_ok(), "removed block rule still blocked reading a");
+        assert!(fs::read(dir.join(r"b\f.txt")).is_err(), "remaining block rule did not block b");
+        println!("rmrule ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-rmrule-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(host.join("a")).unwrap();
+    fs::create_dir_all(host.join("b")).unwrap();
+    fs::write(host.join(r"a\f.txt"), "ok-a").unwrap();
+    fs::write(host.join(r"b\f.txt"), "no-b").unwrap();
+
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "rmrule", "block", host.join("a").to_str().unwrap()]).status.success());
+    assert!(sbx(&["config", "rmrule", "block", host.join("b").to_str().unwrap()]).status.success());
+    assert!(sbx(&["config", "rmrule", "remove", "block", host.join("a").to_str().unwrap()]).status.success());
+
+    let shown = String::from_utf8_lossy(&sbx(&["config", "rmrule"]).stdout).to_string();
+    assert!(!shown.to_ascii_lowercase().contains(r"\host\a"), "removed rule still in config:\n{shown}");
+    assert!(shown.to_ascii_lowercase().contains(r"\host\b"), "kept rule missing from config:\n{shown}");
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "rmrule", me.to_str().unwrap(), "cli_config_remove_single_rule_keeps_others", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_RM_RULE", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("rmrule ok"), "rmrule failed:\n{out}");
+    cleanup_box("rmrule", &home, &base);
+}
+
+#[test]
+fn cli_logs_command_handles_missing_and_present_log() {
+    let base = std::env::temp_dir().join(format!("sbx-adv-logs-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    fs::create_dir_all(home.join("logbox")).unwrap();
+
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    let missing = sbx(&["logs", "logbox"]);
+    assert!(missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("no log file"));
+
+    fs::write(home.join(r"logbox\sbx.log"), "sbx: test log entry\n").unwrap();
+    let present = sbx(&["logs", "logbox"]);
+    assert!(present.status.success());
+    assert!(String::from_utf8_lossy(&present.stdout).contains("sbx: test log entry"));
+
+    cleanup_box("logbox", &home, &base);
+}
+
+#[test]
+fn network_block_denies_unc_path_read() {
+    if std::env::var_os("SBX_ADV_UNCBLK").is_some() {
+        let res = fs::read(r"\\localhost\c$\Windows\win.ini");
+        assert!(res.is_err(), "UNC read succeeded under network=block");
+        println!("uncblk ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-uncblk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "uncblk", "network", "block"]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "uncblk", me.to_str().unwrap(), "network_block_denies_unc_path_read", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_UNCBLK", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("uncblk ok"), "uncblk failed:\n{out}");
+    cleanup_box("uncblk", &home, &base);
+}

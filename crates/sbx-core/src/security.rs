@@ -106,6 +106,29 @@ pub fn is_afd_device(path: &str) -> bool {
     rest.is_empty() || rest.starts_with('\\')
 }
 
+
+/// NT device prefixes used for socket and raw network I/O.
+const NETWORK_DEVICES: &[&str] = &[
+    r"\Device\Afd",
+    r"\Device\Tcp",
+    r"\Device\Tcp6",
+    r"\Device\Udp",
+    r"\Device\Udp6",
+    r"\Device\RawIp",
+    r"\Device\RawIp6",
+    r"\Device\NSI",
+    r"\Device\Ip",
+    r"\Device\Ip6",
+    r"\Device\NetBT_Tcpip",
+];
+
+/// Returns `true` if `path` refers to a Windows socket or network stack device.
+pub fn is_network_device(path: &str) -> bool {
+    NETWORK_DEVICES.iter().any(|dev| {
+        strip_prefix_ci(path, dev).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+    })
+}
+
 /// Returns `true` if `path` targets a privileged Windows service named pipe
 /// (under `\Device\NamedPipe\`, `\??\pipe\`, `\DosDevices\pipe\`, or `\\?\pipe\`).
 pub fn is_blocked_ipc_pipe(path: &str) -> bool {
@@ -270,5 +293,29 @@ mod tests {
         // Standard RPC endpoint mapper and browser IPC pipes remain allowed.
         assert!(!is_blocked_ipc_pipe(r"\Device\NamedPipe\epmapper"));
         assert!(!is_blocked_ipc_pipe(r"\Device\NamedPipe\mojo.1234.5678.90"));
+    }
+
+    #[test]
+    fn detects_all_network_devices() {
+        for dev in [
+            r"\Device\Afd",
+            r"\Device\Afd\Endpoint",
+            r"\Device\Tcp",
+            r"\Device\Tcp6\Sub",
+            r"\Device\Udp",
+            r"\Device\Udp6",
+            r"\Device\RawIp",
+            r"\Device\RawIp6",
+            r"\Device\NSI",
+            r"\Device\Ip",
+            r"\Device\Ip6",
+            r"\Device\NetBT_Tcpip",
+        ] {
+            assert!(is_network_device(dev), "expected network device: {dev}");
+            assert!(is_network_device(&dev.to_ascii_lowercase()));
+        }
+        assert!(!is_network_device(r"\Device\AfdOther"));
+        assert!(!is_network_device(r"\Device\TcpCustom"));
+        assert!(!is_network_device(r"\??\C:\Windows\System32\nsi.dll"));
     }
 }

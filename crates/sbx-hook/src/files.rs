@@ -267,7 +267,7 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
     if sbx_core::security::is_blocked_ipc_pipe(&full) {
         return Plan::Fail(nt::ACCESS_DENIED);
     }
-    if state().config.block_network && sbx_core::security::is_afd_device(&full) {
+    if state().config.block_network && sbx_core::security::is_network_device(&full) {
         return Plan::Fail(nt::ACCESS_DENIED);
     }
 

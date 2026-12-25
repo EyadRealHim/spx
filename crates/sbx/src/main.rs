@@ -21,7 +21,9 @@ sbx - run programs in a box (prototype: not a security boundary)
   sbx config <box> block <path>         block reads and writes under a path
   sbx config <box> passthrough <path>   bypass the box for a path
   sbx config <box> network block|allow  block or allow sockets/UNC access
+  sbx config <box> remove <kind> <path> remove a single block/passthrough rule
   sbx config <box> clear                remove all per-box rules
+  sbx logs <box>                        show sbx.log from a box
   sbx delete <box>                      throw a box away
 
 Boxes are kept in %LOCALAPPDATA%\\sbx\\boxes (override with SBX_HOME).";
@@ -44,7 +46,9 @@ fn command(args: Vec<String>) -> Result<ExitCode, String> {
             boxes::recover(name, file, dest.first().copied(), force).map(|()| ExitCode::SUCCESS)
         }
         ["config", name] => boxes::config_show(name).map(|()| ExitCode::SUCCESS),
+        ["config", name, "remove", kind, path] => boxes::config_remove(name, kind, path).map(|()| ExitCode::SUCCESS),
         ["config", name, "clear"] => boxes::config_clear(name).map(|()| ExitCode::SUCCESS),
+        ["logs", name] => boxes::logs(name).map(|()| ExitCode::SUCCESS),
         ["config", name, kind, path] => boxes::config_add(name, kind, path).map(|()| ExitCode::SUCCESS),
         ["delete", name] => boxes::delete(name).map(|()| ExitCode::SUCCESS),
         _ => Err(USAGE.into()),
