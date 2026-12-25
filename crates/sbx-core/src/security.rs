@@ -71,6 +71,24 @@ pub fn should_block_open_thread(self_pid: u32, target_pid: u32, access: u32) -> 
     target_pid != 0 && target_pid != self_pid && is_dangerous_thread_access(access)
 }
 
+/// Windows mandatory integrity level RIDs.
+pub const LOW_INTEGRITY_RID: u32 = 0x1000;
+pub const MEDIUM_INTEGRITY_RID: u32 = 0x2000;
+pub const HIGH_INTEGRITY_RID: u32 = 0x3000;
+
+/// Human-readable label for a mandatory integrity level RID.
+pub fn integrity_name(rid: u32) -> &'static str {
+    if rid < LOW_INTEGRITY_RID {
+        "untrusted"
+    } else if rid < MEDIUM_INTEGRITY_RID {
+        "low"
+    } else if rid < HIGH_INTEGRITY_RID {
+        "medium"
+    } else {
+        "high"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +123,13 @@ mod tests {
         assert!(should_block_open_thread(100, 200, THREAD_SET_CONTEXT));
         assert!(should_block_open_thread(100, 200, THREAD_SUSPEND_RESUME));
         assert!(should_block_open_thread(100, 200, THREAD_TERMINATE));
+    }
+
+    #[test]
+    fn names_integrity_levels() {
+        assert_eq!(integrity_name(0x0000), "untrusted");
+        assert_eq!(integrity_name(LOW_INTEGRITY_RID), "low");
+        assert_eq!(integrity_name(MEDIUM_INTEGRITY_RID), "medium");
+        assert_eq!(integrity_name(HIGH_INTEGRITY_RID), "high");
     }
 }

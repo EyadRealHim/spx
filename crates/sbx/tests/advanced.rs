@@ -909,3 +909,67 @@ fn cli_validation_and_recover_force() {
     cleanup_box("emptybox", &home, &base);
     cleanup_box("recbox", &home, &base);
 }
+
+#[test]
+fn low_integrity_token_blocks_medium_il_writes() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_LOWIL") {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Security::{
+            GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+            TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let rid = unsafe {
+            let mut token = std::ptr::null_mut();
+            assert!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0);
+            let mut buf = [0u64; 16];
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                buf.as_mut_ptr().cast(),
+                std::mem::size_of_val(&buf) as u32,
+                &mut len,
+            );
+            CloseHandle(token);
+            assert!(ok != 0);
+            let sid = (*buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let count = *GetSidSubAuthorityCount(sid);
+            *GetSidSubAuthority(sid, u32::from(count) - 1)
+        };
+        assert!(rid < 0x2000, "expected Low Integrity RID (< 0x2000), got {rid:#x}");
+
+        let target = Path::new(&dir).join("protected.txt");
+        let err = fs::write(&target, "pwned").expect_err("Low-IL write to Medium-IL file must fail");
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied, "expected PermissionDenied, got {err:?}");
+        println!("low-il ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-lowil-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    fs::write(host.join("protected.txt"), "safe").unwrap();
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args([
+            "run",
+            "lowil",
+            "--low-il",
+            me.to_str().unwrap(),
+            "low_integrity_token_blocks_medium_il_writes",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_LOWIL", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("low-il ok"), "low-il test failed:\n{out}");
+    assert_eq!(fs::read_to_string(host.join("protected.txt")).unwrap(), "safe");
+    cleanup_box("lowil", &home, &base);
+}

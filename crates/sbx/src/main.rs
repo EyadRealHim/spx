@@ -9,7 +9,8 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 sbx - run programs in a box (prototype: not a security boundary)
 
-  sbx run <box> <program> [args...]     run a program in a box
+  sbx run <box> [--low-il] <program> [args...]
+                                        run a program in a box (--low-il: Low Integrity token)
   sbx list                              list boxes
   sbx files <box>                       show what a box changed
   sbx recover <box> <file> [dest] [--force]
@@ -25,7 +26,8 @@ Boxes are kept in %LOCALAPPDATA%\\sbx\\boxes (override with SBX_HOME).";
 fn command(args: Vec<String>) -> Result<ExitCode, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["run", name, program, rest @ ..] => run_program(name, program, rest),
+        ["run", name, "--low-il", program, rest @ ..] => run_program(name, program, rest, true),
+        ["run", name, program, rest @ ..] => run_program(name, program, rest, false),
         ["list"] => boxes::list().map(|()| ExitCode::SUCCESS),
         ["files", name] => boxes::files(name).map(|()| ExitCode::SUCCESS),
         ["recover", name, file, rest @ ..] => {
@@ -45,15 +47,15 @@ fn command(args: Vec<String>) -> Result<ExitCode, String> {
 }
 
 #[cfg(windows)]
-fn run_program(name: &str, program: &str, args: &[&str]) -> Result<ExitCode, String> {
+fn run_program(name: &str, program: &str, args: &[&str], low_il: bool) -> Result<ExitCode, String> {
     let root = boxes::create(name)?;
-    let code = run::run(&root, program, args)?;
+    let code = run::run(&root, program, args, low_il)?;
     // Exit codes above 255 (crashes) must not look like success.
     Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
 }
 
 #[cfg(not(windows))]
-fn run_program(_: &str, _: &str, _: &[&str]) -> Result<ExitCode, String> {
+fn run_program(_: &str, _: &str, _: &[&str], _: bool) -> Result<ExitCode, String> {
     Err("programs can only be sandboxed on Windows".into())
 }
 

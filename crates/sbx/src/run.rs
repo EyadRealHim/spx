@@ -14,9 +14,16 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
+use windows_sys::Win32::Security::{
+    AllocateAndInitializeSid, DuplicateTokenEx, FreeSid, GetSidLengthRequired,
+    SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel, TokenPrimary,
+    SID_AND_ATTRIBUTES, SID_IDENTIFIER_AUTHORITY, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
+    TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess, WaitForSingleObject,
-    CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessAsUserW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
+    ResumeThread, TerminateProcess, WaitForSingleObject, CREATE_SUSPENDED, INFINITE,
+    PROCESS_INFORMATION, STARTUPINFOW,
 };
 
 const DLL: &str = "sbx_hook.dll";
@@ -140,7 +147,74 @@ fn own_profile(root: &Path, browser: &str) -> Result<String, String> {
     Ok(format!(r"--user-data-dir={local}\sbx\profiles\{name}\{browser}"))
 }
 
-pub fn run(root: &Path, program: &str, args: &[&str]) -> Result<u32, String> {
+
+/// Create a primary token lowered to Low Mandatory Integrity Level (S-1-16-4096).
+/// When used with `CreateProcessAsUserW`, the Windows kernel itself denies writes
+/// to Medium-IL files, folders, and registry keys even if user-mode hooks are bypassed.
+unsafe fn create_low_il_token() -> Result<HANDLE, String> {
+    const SE_GROUP_INTEGRITY: u32 = 0x0000_0020;
+    let mut current: HANDLE = std::ptr::null_mut();
+    if OpenProcessToken(
+        GetCurrentProcess(),
+        TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+        &mut current,
+    ) == 0
+    {
+        return Err(last_error("opening process token"));
+    }
+    let mut low_token: HANDLE = std::ptr::null_mut();
+    let dup_ok = DuplicateTokenEx(
+        current,
+        TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+        std::ptr::null(),
+        SecurityImpersonation,
+        TokenPrimary,
+        &mut low_token,
+    );
+    CloseHandle(current);
+    if dup_ok == 0 {
+        return Err(last_error("duplicating token"));
+    }
+
+    let authority = SID_IDENTIFIER_AUTHORITY { Value: [0, 0, 0, 0, 0, 16] };
+    let mut sid: *mut std::ffi::c_void = std::ptr::null_mut();
+    if AllocateAndInitializeSid(
+        &authority,
+        1,
+        sbx_core::security::LOW_INTEGRITY_RID,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        &mut sid,
+    ) == 0
+    {
+        CloseHandle(low_token);
+        return Err(last_error("creating low-integrity SID"));
+    }
+
+    let tml = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY },
+    };
+    let size = size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetSidLengthRequired(1);
+    let ok = SetTokenInformation(
+        low_token,
+        TokenIntegrityLevel,
+        std::ptr::from_ref(&tml).cast(),
+        size,
+    );
+    FreeSid(sid);
+    if ok == 0 {
+        CloseHandle(low_token);
+        return Err(last_error("setting low integrity level"));
+    }
+    Ok(low_token)
+}
+
+pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u32, String> {
     let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     match sbx_core::handoff(program, &args.iter().map(String::as_str).collect::<Vec<_>>()) {
         Some(Handoff::OwnProfile(name)) => {
@@ -188,25 +262,47 @@ pub fn run(root: &Path, program: &str, args: &[&str]) -> Result<u32, String> {
         let mut startup: STARTUPINFOW = std::mem::zeroed();
         startup.cb = size_of::<STARTUPINFOW>() as u32;
         let mut process: PROCESS_INFORMATION = std::mem::zeroed();
-        if CreateProcessW(
-            app_ptr,
-            line.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-            CREATE_SUSPENDED,
-            std::ptr::null(),
-            std::ptr::null(),
-            &startup,
-            &mut process,
-        ) == 0
-        {
+        let started = if low_il {
+            eprintln!("sbx: running with Low Integrity token (kernel-enforced write restrictions)");
+            let token = create_low_il_token()?;
+            let ok = CreateProcessAsUserW(
+                token,
+                app_ptr,
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                CREATE_SUSPENDED,
+                std::ptr::null(),
+                std::ptr::null(),
+                &startup,
+                &mut process,
+            );
+            CloseHandle(token);
+            ok
+        } else {
+            CreateProcessW(
+                app_ptr,
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                CREATE_SUSPENDED,
+                std::ptr::null(),
+                std::ptr::null(),
+                &startup,
+                &mut process,
+            )
+        };
+        if started == 0 {
             return Err(last_error(&format!("starting '{program}'")));
         }
 
         // If anything goes wrong the program must not run unboxed.
         let contained = if AssignProcessToJobObject(job, process.hProcess) == 0 {
             Err(last_error("adding the program to the job"))
+        } else if low_il {
+            Ok(())
         } else {
             sbx_core::inject::inject(process.hProcess, &dll).map_err(str::to_string)
         };
