@@ -362,9 +362,15 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
         let contained = if AssignProcessToJobObject(job, process.hProcess) == 0 {
             Err(last_error("adding the program to the job"))
         } else if low_il {
+            // Inject before lowering the token so network/IPC/config hooks
+            // (sbx.conf, \Device\Afd, privileged named pipes) are active alongside
+            // the kernel-enforced Low-IL write boundary.
             if lowered_after_spawn {
-                lower_process_to_low_il(process.hProcess)
+                sbx_core::inject::inject(process.hProcess, &dll)
+                    .map_err(str::to_string)
+                    .and_then(|()| lower_process_to_low_il(process.hProcess))
             } else {
+                let _ = sbx_core::inject::inject(process.hProcess, &dll);
                 Ok(())
             }
         } else {
