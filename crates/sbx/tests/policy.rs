@@ -123,3 +123,33 @@ fn driver_build_script_parses_without_errors() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn driver_c_protocol_matches_rust_constants() {
+    use sbx_core::driver_proto::{FilterAction, FilterOp, FILTER_PORT_NAME, MAX_PATH_CHARS, PROTO_MAGIC, PROTO_VERSION};
+
+    let c_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\driver\SbxFlt.c");
+    let c = fs::read_to_string(&c_path).expect("missing driver/SbxFlt.c");
+
+    let expected_magic = format!("0x{:08X}u", u32::from_le_bytes(PROTO_MAGIC));
+    assert!(c.contains(&expected_magic), "SBXFLT_PROTO_MAGIC drift: expected {expected_magic}");
+    assert!(
+        c.contains(&format!("SBXFLT_PROTO_VERSION    {PROTO_VERSION}")),
+        "SBXFLT_PROTO_VERSION drift"
+    );
+    assert!(
+        c.contains(&format!("SBXFLT_MAX_PATH_CHARS   {MAX_PATH_CHARS}")),
+        "SBXFLT_MAX_PATH_CHARS drift"
+    );
+    let escaped_port = FILTER_PORT_NAME.replace('\\', "\\\\");
+    assert!(
+        c.contains(&format!("L\"{escaped_port}\"")),
+        "SBXFLT_PORT_NAME drift: expected L\"{escaped_port}\""
+    );
+    assert!(c.contains(&format!("SbxOpCreateOrOpen   = {}", FilterOp::CreateOrOpen as u8)));
+    assert!(c.contains(&format!("SbxOpSetInformation = {}", FilterOp::SetInformation as u8)));
+    assert!(c.contains(&format!("SbxOpDelete         = {}", FilterOp::Delete as u8)));
+    assert!(c.contains(&format!("SbxActionAllow    = {}", FilterAction::Allow as u8)));
+    assert!(c.contains(&format!("SbxActionDeny     = {}", FilterAction::Deny as u8)));
+    assert!(c.contains(&format!("SbxActionRedirect = {}", FilterAction::Redirect as u8)));
+}
