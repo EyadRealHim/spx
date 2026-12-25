@@ -67,7 +67,8 @@ fn windows_tar_archive_extract_round_trip_isolated() {
         tar.to_str().unwrap(),
         "-cf", archive.to_str().unwrap(),
         "-C", src.to_str().unwrap(),
-        ".",
+        "alpha.txt",
+        "nested",
     ]);
     assert!(c.status.success(), "tar create failed: {}{}", String::from_utf8_lossy(&c.stdout), String::from_utf8_lossy(&c.stderr));
     assert!(!archive.exists(), "tar archive leaked onto real host disk");
