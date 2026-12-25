@@ -27,6 +27,7 @@ pub enum FilePolicy {
 pub struct BoxConfig {
     pub block: Vec<String>,
     pub passthrough: Vec<String>,
+    pub block_network: bool,
 }
 
 fn normalize_prefix(raw: &str) -> Option<String> {
@@ -66,8 +67,17 @@ impl BoxConfig {
                 continue;
             }
             let Some((key, val)) = line.split_once('=') else { continue };
+            let k = key.trim().to_ascii_lowercase();
+            if k == "network" {
+                match val.trim().to_ascii_lowercase().as_str() {
+                    "block" | "deny" | "off" => cfg.block_network = true,
+                    "allow" | "on" => cfg.block_network = false,
+                    _ => {}
+                }
+                continue;
+            }
             let Some(prefix) = normalize_prefix(val) else { continue };
-            match key.trim().to_ascii_lowercase().as_str() {
+            match k.as_str() {
                 "block" => cfg.block.push(prefix),
                 "passthrough" | "pass-through" | "open" => cfg.passthrough.push(prefix),
                 _ => {}
@@ -101,15 +111,27 @@ impl BoxConfig {
         })
     }
 
-    /// Validate and normalize a CLI rule (`block` or `passthrough` + drive path).
-    pub fn validate_rule(kind: &str, raw_path: &str) -> Result<(&'static str, String), String> {
-        let canonical = match kind.trim().to_ascii_lowercase().as_str() {
+    /// Validate and normalize a CLI rule (`block`, `passthrough`, or `network`).
+    pub fn validate_rule(kind: &str, raw_val: &str) -> Result<(&'static str, String), String> {
+        let k = kind.trim().to_ascii_lowercase();
+        if k == "network" {
+            return match raw_val.trim().to_ascii_lowercase().as_str() {
+                "block" | "deny" | "off" => Ok(("network", "block".to_string())),
+                "allow" | "on" => Ok(("network", "allow".to_string())),
+                other => Err(format!("unknown network mode '{other}' (expected 'block' or 'allow')")),
+            };
+        }
+        let canonical = match k.as_str() {
             "block" => "block",
             "passthrough" | "pass-through" | "open" => "passthrough",
-            other => return Err(format!("unknown config rule '{other}' (expected 'block' or 'passthrough')")),
+            other => {
+                return Err(format!(
+                    "unknown config rule '{other}' (expected 'block', 'passthrough', or 'network')"
+                ))
+            }
         };
-        let prefix = normalize_prefix(raw_path)
-            .ok_or_else(|| format!("expected a drive path like C:\\Folder, got '{raw_path}'"))?;
+        let prefix = normalize_prefix(raw_val)
+            .ok_or_else(|| format!("expected a drive path like C:\\Folder, got '{raw_val}'"))?;
         Ok((canonical, prefix))
     }
 
@@ -173,5 +195,17 @@ mod tests {
         let cfg = BoxConfig::parse(r"passthrough = c:\shared");
         assert!(cfg.has_rule("passthrough", r"C:\Shared"));
         assert!(!cfg.has_rule("block", r"C:\Shared"));
+    }
+
+    #[test]
+    fn parses_and_validates_network_rules() {
+        assert_eq!(BoxConfig::validate_rule("network", "BLOCK").unwrap(), ("network", "block".into()));
+        assert_eq!(BoxConfig::validate_rule("network", "allow").unwrap(), ("network", "allow".into()));
+        assert!(BoxConfig::validate_rule("network", "maybe").is_err());
+
+        let blocked = BoxConfig::parse("network = block");
+        assert!(blocked.block_network);
+        let allowed = BoxConfig::parse("network = block\nnetwork = allow");
+        assert!(!allowed.block_network);
     }
 }

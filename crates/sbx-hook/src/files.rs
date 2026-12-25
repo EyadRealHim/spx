@@ -264,8 +264,16 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
         name
     };
 
+    if state().config.block_network
+        && full.len() >= 11
+        && full[..11].eq_ignore_ascii_case(r"\Device\Afd")
+    {
+        return Plan::Fail(nt::ACCESS_DENIED);
+    }
+
     let v = match classify(&full) {
         NtTarget::Drive(v) => v,
+        NtTarget::Network if state().config.block_network => return Plan::Fail(nt::ACCESS_DENIED),
         NtTarget::Network | NtTarget::RawVolume if write => return Plan::Fail(nt::ACCESS_DENIED),
         NtTarget::Invalid => return Plan::Fail(nt::NAME_INVALID),
         _ => return Plan::AsIs,

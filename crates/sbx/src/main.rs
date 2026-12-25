@@ -19,6 +19,7 @@ sbx - run programs in a box (prototype: not a security boundary)
   sbx config <box>                      show per-box rules (sbx.conf)
   sbx config <box> block <path>         block reads and writes under a path
   sbx config <box> passthrough <path>   bypass the box for a path
+  sbx config <box> network block|allow  block or allow sockets/UNC access
   sbx config <box> clear                remove all per-box rules
   sbx delete <box>                      throw a box away
 

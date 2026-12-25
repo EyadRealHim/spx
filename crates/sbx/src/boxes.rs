@@ -174,6 +174,17 @@ pub fn config_add(name: &str, kind: &str, raw_path: &str) -> Result<(), String> 
     let path = create(name)?.join(CONFIG_FILE);
     let existing_text = fs::read_to_string(&path).unwrap_or_default();
     let cfg = BoxConfig::parse(&existing_text);
+    if canonical == "network" {
+        let mut lines: Vec<&str> = existing_text
+            .lines()
+            .filter(|l| !l.trim().to_ascii_lowercase().starts_with("network"))
+            .collect();
+        let rule = format!("network = {prefix}");
+        lines.push(&rule);
+        fs::write(&path, format!("{}\n", lines.join("\n"))).map_err(fail("cannot write", &path))?;
+        println!("{rule}");
+        return Ok(());
+    }
     if cfg.has_rule(canonical, &prefix) {
         println!("{canonical} = {prefix} (already set)");
         return Ok(());
@@ -210,6 +221,7 @@ pub fn status(name: &str) -> Result<(), String> {
     println!("path: {}", root.display());
     println!("changes: {new_count} new, {mod_count} modified, {del_count} deleted");
     println!("config: {} block, {} passthrough", cfg.block.len(), cfg.passthrough.len());
+    println!("network: {}", if cfg.block_network { "blocked" } else { "allowed" });
     #[cfg(windows)]
     {
         let has_reg = std::process::Command::new("reg")

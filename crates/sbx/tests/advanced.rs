@@ -1073,3 +1073,35 @@ fn cli_status_summarizes_box() {
 
     cleanup_box("statbox", &home, &base);
 }
+
+#[test]
+fn network_block_denies_socket_creation() {
+    if std::env::var_os("SBX_ADV_NETBLK").is_some() {
+        let tcp = std::net::TcpStream::connect("127.0.0.1:80");
+        assert!(tcp.is_err(), "TcpStream::connect unexpectedly succeeded with network=block");
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0");
+        assert!(udp.is_err(), "UdpSocket::bind unexpectedly succeeded with network=block");
+        println!("netblk ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-netblk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+
+    assert!(sbx(&["config", "netblk", "network", "block"]).status.success());
+    let st = sbx(&["status", "netblk"]);
+    assert!(String::from_utf8_lossy(&st.stdout).contains("network: blocked"));
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "netblk", me.to_str().unwrap(), "network_block_denies_socket_creation", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_NETBLK", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("netblk ok"), "netblk test failed:\n{out}");
+    cleanup_box("netblk", &home, &base);
+}

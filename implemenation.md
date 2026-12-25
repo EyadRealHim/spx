@@ -98,7 +98,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [x] P1.9 End-to-end test that checks the real files stay untouched
 
 ### Phase 2: make it hold up on real Windows
-- [~] P2.1 Run the tests on Windows 10 and 11 and fix what breaks (unit + e2e tests pass on Windows)
+- [x] P2.1 Run the tests on Windows 10 and 11 and fix what breaks (full workspace suite passing on real Windows)
 - [ ] P2.2 Run real apps: Notepad, 7-Zip, an installer, a browser
   - [x] Notepad works on real Windows.
   - [ ] Browser (Thorium), on real Windows:
@@ -116,7 +116,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 ### Phase 3: real security
 - [x] P3.1 Low-integrity + restricted token mode (`sbx run <box> --low-il <program>`) with `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` and child-inheritance tests
 - [~] P3.2 Block routes through other processes (`NtOpenProcess` + `NtOpenThread` blocked for external PIDs; blocked dirs hidden from listings + tests)
-- [ ] P3.3 Network rules per box
+- [~] P3.3 Network rules per box (`network = block|allow` via `sbx config`, blocks `\Device\Afd` sockets & UNC reads/writes + test)
 - [ ] P3.4 Minifilter driver for file enforcement
 
 ### Phase 4: usability
