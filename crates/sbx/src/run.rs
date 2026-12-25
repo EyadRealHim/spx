@@ -15,10 +15,11 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::Security::{
-    AllocateAndInitializeSid, DuplicateTokenEx, FreeSid, GetSidLengthRequired,
-    SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel, TokenPrimary,
-    SID_AND_ATTRIBUTES, SID_IDENTIFIER_AUTHORITY, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    AllocateAndInitializeSid, CreateRestrictedToken, DuplicateTokenEx, FreeSid,
+    GetSidLengthRequired, SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel,
+    TokenPrimary, DISABLE_MAX_PRIVILEGE, SID_AND_ATTRIBUTES, SID_IDENTIFIER_AUTHORITY,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
@@ -175,6 +176,26 @@ unsafe fn create_low_il_token() -> Result<HANDLE, String> {
     if dup_ok == 0 {
         return Err(last_error("duplicating token"));
     }
+
+    // Strip all non-essential privileges (leaving SeChangeNotifyPrivilege) so the
+    // process runs with both a restricted token and Low Mandatory Integrity Level.
+    let mut restricted: HANDLE = std::ptr::null_mut();
+    let res_ok = CreateRestrictedToken(
+        low_token,
+        DISABLE_MAX_PRIVILEGE,
+        0,
+        std::ptr::null(),
+        0,
+        std::ptr::null(),
+        0,
+        std::ptr::null(),
+        &mut restricted,
+    );
+    CloseHandle(low_token);
+    if res_ok == 0 {
+        return Err(last_error("creating restricted token"));
+    }
+    let low_token = restricted;
 
     let authority = SID_IDENTIFIER_AUTHORITY { Value: [0, 0, 0, 0, 0, 16] };
     let mut sid: *mut std::ffi::c_void = std::ptr::null_mut();

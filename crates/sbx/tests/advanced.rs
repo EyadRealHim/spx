@@ -973,3 +973,89 @@ fn low_integrity_token_blocks_medium_il_writes() {
     assert_eq!(fs::read_to_string(host.join("protected.txt")).unwrap(), "safe");
     cleanup_box("lowil", &home, &base);
 }
+
+#[test]
+fn low_integrity_child_inherits_restriction_and_blocks_registry() {
+    if std::env::var_os("SBX_ADV_LOWIL_CHILD").is_some() {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Security::{IsTokenRestricted, TOKEN_QUERY};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let restricted = unsafe {
+            let mut token = std::ptr::null_mut();
+            assert!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0);
+            let r = IsTokenRestricted(token) != 0;
+            CloseHandle(token);
+            r
+        };
+        assert!(restricted, "expected restricted token in --low-il mode");
+
+        // A child process inherits Low-IL + restricted token and cannot write Medium-IL HKCU.
+        let reg = Command::new("cmd")
+            .args(["/c", r"reg add HKCU\Software\sbx-lowil-escape /v k /d v /f"])
+            .output()
+            .unwrap();
+        assert!(!reg.status.success(), "Low-IL child unexpectedly wrote to real HKCU");
+        println!("low-il-child ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-lowil-child-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args([
+            "run",
+            "lowilchild",
+            "--low-il",
+            me.to_str().unwrap(),
+            "low_integrity_child_inherits_restriction_and_blocks_registry",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_LOWIL_CHILD", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("low-il-child ok"), "low-il child test failed:\n{out}");
+    let host_q =
+        Command::new("reg").args(["query", r"HKCU\Software\sbx-lowil-escape"]).output().unwrap();
+    assert!(!host_q.status.success(), "Low-IL child leaked registry key to real HKCU");
+    cleanup_box("lowilchild", &home, &base);
+}
+
+#[test]
+fn cli_status_summarizes_box() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_STATUS") {
+        fs::write(Path::new(&dir).join("a.txt"), "new-file").unwrap();
+        println!("status probe ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-status-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+
+    assert!(sbx(&["config", "statbox", "block", host.join("secret").to_str().unwrap()]).status.success());
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "statbox", me.to_str().unwrap(), "cli_status_summarizes_box", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_STATUS", &host)
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+
+    let st = sbx(&["status", "statbox"]);
+    let st_out = String::from_utf8_lossy(&st.stdout);
+    assert!(st.status.success(), "sbx status failed: {}", String::from_utf8_lossy(&st.stderr));
+    assert!(st_out.contains("box: statbox"), "{st_out}");
+    assert!(st_out.contains("1 new, 0 modified, 0 deleted"), "{st_out}");
+    assert!(st_out.contains("1 block, 0 passthrough"), "{st_out}");
+
+    cleanup_box("statbox", &home, &base);
+}

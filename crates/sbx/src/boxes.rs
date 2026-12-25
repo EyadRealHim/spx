@@ -196,3 +196,27 @@ pub fn config_clear(name: &str) -> Result<(), String> {
     println!("cleared config for '{name}'");
     Ok(())
 }
+
+pub fn status(name: &str) -> Result<(), String> {
+    let root = existing(name)?;
+    let list = changes(&root)?;
+    let new_count = list.iter().filter(|(k, _)| *k == "new").count();
+    let mod_count = list.iter().filter(|(k, _)| *k == "modified").count();
+    let del_count = list.iter().filter(|(k, _)| *k == "deleted").count();
+    let cfg = fs::read_to_string(root.join(CONFIG_FILE))
+        .map(|s| BoxConfig::parse(&s))
+        .unwrap_or_default();
+    println!("box: {name}");
+    println!("path: {}", root.display());
+    println!("changes: {new_count} new, {mod_count} modified, {del_count} deleted");
+    println!("config: {} block, {} passthrough", cfg.block.len(), cfg.passthrough.len());
+    #[cfg(windows)]
+    {
+        let has_reg = std::process::Command::new("reg")
+            .args(["query", &format!(r"HKCU\Software\sbx\boxes\{name}")])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        println!("registry shadow: {}", if has_reg { "present" } else { "none" });
+    }
+    Ok(())
+}

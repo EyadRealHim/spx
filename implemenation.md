@@ -114,7 +114,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [x] P2.7 Drop cached folder listings when a handle is closed by `DuplicateHandle` (verified in `e2e.rs`)
 
 ### Phase 3: real security
-- [x] P3.1 Low-integrity token mode (`sbx run <box> --low-il <program>`) with kernel-enforced write test
+- [x] P3.1 Low-integrity + restricted token mode (`sbx run <box> --low-il <program>`) with `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` and child-inheritance tests
 - [~] P3.2 Block routes through other processes (`NtOpenProcess` + `NtOpenThread` blocked for external PIDs; blocked dirs hidden from listings + tests)
 - [ ] P3.3 Network rules per box
 - [ ] P3.4 Minifilter driver for file enforcement

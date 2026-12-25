@@ -12,6 +12,7 @@ sbx - run programs in a box (prototype: not a security boundary)
   sbx run <box> [--low-il] <program> [args...]
                                         run a program in a box (--low-il: Low Integrity token)
   sbx list                              list boxes
+  sbx status <box>                      show box summary (changes, rules, registry)
   sbx files <box>                       show what a box changed
   sbx recover <box> <file> [dest] [--force]
                                         copy a file out of a box
@@ -29,6 +30,7 @@ fn command(args: Vec<String>) -> Result<ExitCode, String> {
         ["run", name, "--low-il", program, rest @ ..] => run_program(name, program, rest, true),
         ["run", name, program, rest @ ..] => run_program(name, program, rest, false),
         ["list"] => boxes::list().map(|()| ExitCode::SUCCESS),
+        ["status", name] => boxes::status(name).map(|()| ExitCode::SUCCESS),
         ["files", name] => boxes::files(name).map(|()| ExitCode::SUCCESS),
         ["recover", name, file, rest @ ..] => {
             let force = rest.contains(&"--force");
