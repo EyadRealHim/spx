@@ -403,6 +403,7 @@ function Invoke-Sbx {
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <CheckBox x:Name="ChkLowIl" Content="Low Integrity (--low-il)" Foreground="#C4CAD6"
                                   VerticalAlignment="Center" Margin="0,0,16,0" FontSize="12.5" Cursor="Hand"/>
+                        <Button x:Name="BtnExplore" Content="Explore Contents" Style="{StaticResource BtnSecondary}" Padding="13,8" Margin="0,0,8,0" ToolTip="Open the box's isolated files in Windows Explorer"/>
                         <Button x:Name="BtnRun" Content="Run Program..." Style="{StaticResource BtnPrimary}" Padding="16,8"/>
                     </StackPanel>
                 </Grid>
@@ -448,8 +449,10 @@ function Invoke-Sbx {
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
-                            <Button x:Name="BtnRecoverFile" Content="Recover Selected..." Style="{StaticResource BtnPrimary}" Margin="0,0,8,0"/>
-                            <Button x:Name="BtnRefreshFiles" Content="Refresh Files" Style="{StaticResource BtnSecondary}"/>
+                            <Button x:Name="BtnExploreFiles" Content="Open in Explorer" Style="{StaticResource BtnPrimary}" Margin="0,0,8,0" ToolTip="Browse isolated files natively in Windows Explorer"/>
+                            <Button x:Name="BtnRevealFile" Content="Show Selected" Style="{StaticResource BtnSecondary}" Margin="0,0,8,0" ToolTip="Highlight the selected file in Windows Explorer"/>
+                            <Button x:Name="BtnRecoverFile" Content="Recover Selected..." Style="{StaticResource BtnSecondary}" Margin="0,0,8,0"/>
+                            <Button x:Name="BtnRefreshFiles" Content="Refresh" Style="{StaticResource BtnSecondary}"/>
                         </StackPanel>
                         <Border Grid.Row="1" Background="#14171F" BorderBrush="#252A36" BorderThickness="1" CornerRadius="8" Padding="6">
                             <ListBox x:Name="ListFiles"
@@ -457,7 +460,15 @@ function Invoke-Sbx {
                                      BorderThickness="0"
                                      FontFamily="Consolas"
                                      FontSize="12"
-                                     ItemContainerStyle="{StaticResource RowListItem}"/>
+                                     ToolTip="Double-click an entry to reveal it in Windows Explorer"
+                                     ItemContainerStyle="{StaticResource RowListItem}">
+                                <ListBox.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem x:Name="CtxRevealFile" Header="Show in Explorer"/>
+                                        <MenuItem x:Name="CtxRecoverFile" Header="Recover to..."/>
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
+                            </ListBox>
                         </Border>
                     </Grid>
                 </TabItem>
@@ -574,6 +585,11 @@ $LblBoxTitle      = $window.FindName("LblBoxTitle")
 $LblNetworkBadge  = $window.FindName("LblNetworkBadge")
 $LblRegistryBadge = $window.FindName("LblRegistryBadge")
 $ChkLowIl         = $window.FindName("ChkLowIl")
+$BtnExplore       = $window.FindName("BtnExplore")
+$BtnExploreFiles  = $window.FindName("BtnExploreFiles")
+$BtnRevealFile    = $window.FindName("BtnRevealFile")
+$CtxRevealFile    = $window.FindName("CtxRevealFile")
+$CtxRecoverFile   = $window.FindName("CtxRecoverFile")
 $BtnRun           = $window.FindName("BtnRun")
 $LblStatNew       = $window.FindName("LblStatNew")
 $LblStatMod       = $window.FindName("LblStatMod")
@@ -712,6 +728,69 @@ $BtnCreateBox.Add_Click({
     $TxtNewBox.Text = ""
     Set-Status "Selected '$name'. Run a program or add a rule to create it on disk."
 })
+
+function Get-BoxRoot {
+    param([string]$BoxName)
+    $homeDir = if ($env:SBX_HOME) { $env:SBX_HOME } else { Join-Path $env:LOCALAPPDATA "sbx\boxes" }
+    return (Join-Path $homeDir $BoxName)
+}
+
+function Get-ShadowPath {
+    param([string]$BoxName, [string]$RealPath)
+    $clean = $RealPath.Trim().TrimEnd('\')
+    if ($clean -match '^([A-Za-z]):\\?(.*)$') {
+        $drive = $Matches[1].ToUpper()
+        $rest  = $Matches[2]
+        $root  = Get-BoxRoot $BoxName
+        if ($rest) { return (Join-Path (Join-Path $root "drive\$drive") $rest) }
+        return (Join-Path $root "drive\$drive")
+    }
+    return $null
+}
+
+function Open-BoxInExplorer {
+    $b = Selected-Box
+    if (-not $b) { Set-Status "Select or enter a box name first." $true; return }
+    $root = Get-BoxRoot $b
+    $drive = Join-Path $root "drive"
+    $target = if (Test-Path $drive) { $drive } elseif (Test-Path $root) { $root } else { $null }
+    if (-not $target) {
+        Set-Status "Box '$b' has no folder on disk yet. Run a program in it first." $true
+        return
+    }
+    Start-Process -FilePath "explorer.exe" -ArgumentList "`"$target`""
+    Set-Status "Opened '$target' in Windows Explorer."
+}
+
+function Reveal-SelectedFile {
+    $b = Selected-Box
+    if (-not $b) { Set-Status "Select a box first." $true; return }
+    $sel = [string]$ListFiles.SelectedItem
+    if (-not $sel) { Open-BoxInExplorer; return }
+    if ($sel -match '^(new|modified|deleted)\s+(.+)$') {
+        $real = $Matches[2].Trim()
+        $shadow = Get-ShadowPath $b $real
+        if ($shadow -and (Test-Path $shadow)) {
+            Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$shadow`""
+            Set-Status "Revealed '$real' in Windows Explorer."
+            return
+        }
+        $parent = if ($shadow) { Split-Path -Parent $shadow } else { $null }
+        if ($parent -and (Test-Path $parent)) {
+            Start-Process -FilePath "explorer.exe" -ArgumentList "`"$parent`""
+            Set-Status "Opened parent folder in Windows Explorer."
+            return
+        }
+    }
+    Open-BoxInExplorer
+}
+
+$BtnExplore.Add_Click({ Open-BoxInExplorer })
+$BtnExploreFiles.Add_Click({ Open-BoxInExplorer })
+$BtnRevealFile.Add_Click({ Reveal-SelectedFile })
+$CtxRevealFile.Add_Click({ Reveal-SelectedFile })
+$ListFiles.Add_MouseDoubleClick({ Reveal-SelectedFile })
+$CtxRecoverFile.Add_Click({ $BtnRecoverFile.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) })
 
 $BtnRefresh.Add_Click({ Refresh-Boxes; Set-Status "Boxes refreshed." })
 $BtnRefreshFiles.Add_Click({ Update-BoxView; Set-Status "Files refreshed." })
