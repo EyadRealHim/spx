@@ -5,10 +5,45 @@
 //! formatted according to [`crate::driver_proto`].
 
 use crate::config::BoxConfig;
-use crate::driver_proto::{evaluate_request, PolicyRequest, PolicyResponse};
+use crate::driver_proto::{evaluate_request, PolicyRequest, PolicyResponse, MAX_PATH_CHARS, REQ_HEADER_LEN};
 use crate::BoxLayout;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::io::{self, Read, Write};
+use std::sync::{Arc, RwLock};
+
+/// Maximum framed broker message size in bytes.
+pub const MAX_FRAME_BYTES: usize = REQ_HEADER_LEN + MAX_PATH_CHARS * 2;
+
+/// Thread-safe handle to a [`BrokerState`] shared across worker threads.
+pub type SharedBroker = Arc<RwLock<BrokerState>>;
+
+/// Write one length-prefixed (`u32` LE) frame to `writer`.
+pub fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame exceeds MAX_FRAME_BYTES"));
+    }
+    writer.write_all(&(payload.len() as u32).to_le_bytes())?;
+    writer.write_all(payload)?;
+    writer.flush()
+}
+
+/// Read one length-prefixed (`u32` LE) frame from `reader`.
+/// Returns `Ok(None)` on clean EOF before the length header.
+pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len > MAX_FRAME_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "incoming frame exceeds MAX_FRAME_BYTES"));
+    }
+    let mut payload = vec![0u8; len];
+    reader.read_exact(&mut payload)?;
+    Ok(Some(payload))
+}
 
 /// Shared immutable policy for one running box instance.
 #[derive(Debug, Clone)]
@@ -79,6 +114,23 @@ impl BrokerState {
             .encode()
             .unwrap_or_else(|_| PolicyResponse::deny().encode().expect("deny encodes"))
     }
+
+    /// Process length-prefixed requests from `reader` and write framed replies
+    /// to `writer` until clean EOF. Returns the number of requests handled.
+    pub fn serve_stream<R: Read, W: Write>(&self, reader: &mut R, writer: &mut W) -> io::Result<usize> {
+        let mut handled = 0usize;
+        while let Some(payload) = read_frame(reader)? {
+            let reply = self.handle_wire_message(&payload);
+            write_frame(writer, &reply)?;
+            handled += 1;
+        }
+        Ok(handled)
+    }
+}
+
+/// Create a new thread-safe [`SharedBroker`].
+pub fn shared_broker() -> SharedBroker {
+    Arc::new(RwLock::new(BrokerState::new()))
 }
 
 #[cfg(test)]
@@ -228,5 +280,95 @@ mod tests {
             broker.evaluate(&del_host),
             PolicyResponse::redirect(r"\??\C:\boxes\b\drive\C\Temp\old.txt".to_string())
         );
+    }
+
+    #[test]
+    fn framed_stream_handles_multiple_requests_and_corrupt_payload() {
+        let mut broker = BrokerState::new();
+        broker.register_process(
+            42,
+            "stream".to_string(),
+            BoxLayout::new(r"C:\boxes\stream"),
+            BoxConfig::parse("block = C:\\Denied\n"),
+        );
+
+        let mut inbound = Vec::new();
+        let r1 = req(FilterOp::CreateOrOpen, 42, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\ok.txt")
+            .encode()
+            .unwrap();
+        let r2 = req(FilterOp::CreateOrOpen, 42, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Denied\x")
+            .encode()
+            .unwrap();
+        let r3 = b"GARBAGE".to_vec();
+        write_frame(&mut inbound, &r1).unwrap();
+        write_frame(&mut inbound, &r2).unwrap();
+        write_frame(&mut inbound, &r3).unwrap();
+
+        let mut reader = io::Cursor::new(inbound);
+        let mut outbound = Vec::new();
+        let count = broker.serve_stream(&mut reader, &mut outbound).unwrap();
+        assert_eq!(count, 3);
+
+        let mut resp_reader = io::Cursor::new(outbound);
+        let p1 = PolicyResponse::decode(&read_frame(&mut resp_reader).unwrap().unwrap()).unwrap();
+        let p2 = PolicyResponse::decode(&read_frame(&mut resp_reader).unwrap().unwrap()).unwrap();
+        let p3 = PolicyResponse::decode(&read_frame(&mut resp_reader).unwrap().unwrap()).unwrap();
+        assert!(read_frame(&mut resp_reader).unwrap().is_none());
+
+        assert_eq!(p1, PolicyResponse::redirect(r"\??\C:\boxes\stream\drive\C\Temp\ok.txt".to_string()));
+        assert_eq!(p2, PolicyResponse::deny());
+        assert_eq!(p3, PolicyResponse::deny());
+    }
+
+    #[test]
+    fn framed_transport_rejects_oversized_and_truncated_frames() {
+        let mut sink = Vec::new();
+        let huge = vec![0u8; MAX_FRAME_BYTES + 1];
+        assert_eq!(write_frame(&mut sink, &huge).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        let bad_len = ((MAX_FRAME_BYTES + 1) as u32).to_le_bytes();
+        let mut r = io::Cursor::new(bad_len.to_vec());
+        assert_eq!(read_frame(&mut r).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        // Claims 10 bytes, only 3 available -> UnexpectedEof.
+        let mut trunc = 10u32.to_le_bytes().to_vec();
+        trunc.extend_from_slice(&[1, 2, 3]);
+        let mut r2 = io::Cursor::new(trunc);
+        assert_eq!(read_frame(&mut r2).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn shared_broker_is_safe_under_concurrent_reads_and_writes() {
+        let shared = shared_broker();
+        shared.write().unwrap().register_process(
+            1,
+            "conc".to_string(),
+            BoxLayout::new(r"C:\boxes\conc"),
+            BoxConfig::default(),
+        );
+        let mut handles = Vec::new();
+        for tid in 0..4u32 {
+            let b = Arc::clone(&shared);
+            handles.push(std::thread::spawn(move || {
+                let child = 100 + tid;
+                assert!(b.write().unwrap().register_child(1, child));
+                for i in 0..20 {
+                    let r = req(
+                        FilterOp::CreateOrOpen,
+                        child,
+                        0x4000_0000,
+                        nt::FILE_OPEN_IF,
+                        &format!(r"\??\C:\Work\f_{tid}_{i}.txt"),
+                    );
+                    let resp = b.read().unwrap().evaluate(&r);
+                    assert_eq!(resp.action, FilterAction::Redirect);
+                }
+                assert!(b.write().unwrap().unregister_process(child));
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(shared.read().unwrap().tracked_count(), 1);
     }
 }

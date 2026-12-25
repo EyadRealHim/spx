@@ -41,6 +41,7 @@ sbx config <box> passthrough <path>
 sbx config <box> network block|allow
 sbx config <box> remove <kind> <path>
 sbx config <box> clear
+sbx policy <box> <path> [read|write|delete|setinfo]
 sbx logs <box>
 sbx doctor
 sbx gui
