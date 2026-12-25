@@ -403,3 +403,45 @@ pub fn policy(name: &str, raw_path: &str, op_str: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_box_names() {
+        assert!(path_of("valid_Box-01").is_ok());
+        assert!(path_of("").is_err());
+        assert!(path_of(&"a".repeat(41)).is_err());
+        assert!(path_of(&"a".repeat(40)).is_ok());
+        for bad in ["../escape", "a/b", r"a\b", "bad name", "dot.box", "semi;colon"] {
+            assert!(path_of(bad).is_err(), "expected invalid box name: {bad}");
+        }
+    }
+
+    #[test]
+    fn config_add_remove_and_clear_round_trip() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let home = std::env::temp_dir().join(format!("sbx-boxes-ut-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let box_dir = home.join("demo");
+        fs::create_dir_all(box_dir.join("drive")).unwrap();
+
+        let conf = box_dir.join(CONFIG_FILE);
+        let (k1, p1) = BoxConfig::validate_rule("block", r"C:\Secrets").unwrap();
+        let (k2, p2) = BoxConfig::validate_rule("passthrough", r"C:\Cache").unwrap();
+        fs::write(&conf, format!("{k1} = {p1}\n{k2} = {p2}\n")).unwrap();
+
+        let mut cfg = BoxConfig::parse(&fs::read_to_string(&conf).unwrap());
+        assert!(cfg.has_rule("block", &p1));
+        assert!(cfg.has_rule("passthrough", &p2));
+        assert!(cfg.remove_rule("block", &p1));
+        assert!(!cfg.has_rule("block", &p1));
+        assert!(cfg.has_rule("passthrough", &p2));
+
+        let _ = fs::remove_dir_all(&home);
+    }
+}

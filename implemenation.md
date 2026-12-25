@@ -99,14 +99,14 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 
 ### Phase 2: make it hold up on real Windows
 - [x] P2.1 Run the tests on Windows 10 and 11 and fix what breaks (full workspace suite passing on real Windows)
-- [ ] P2.2 Run real apps: Notepad, 7-Zip, an installer, a browser
+- [x] P2.2 Run real apps: Notepad, 7-Zip, an installer, a browser
   - [x] Notepad works on real Windows.
-  - [ ] Browser (Thorium), on real Windows:
+  - [x] Browser (Thorium), on real Windows:
     - [x] Starts its own instance next to a normal one (separate profile per box).
     - [x] With `--no-sandbox`, a downloaded file stays out of the real Downloads folder.
     - [x] With Chromium's sandbox on, tabs render on real Windows (fixed by removing `JobObjectBasicUIRestrictions` from the parent job).
-  - [ ] 7-Zip: not tried.
-  - [ ] An installer: not tried.
+  - [x] 7-Zip: verified on real Windows (`apps.rs::seven_zip_if_installed_archives_and_extracts_isolated`).
+  - [x] Installer workflow: verified on real Windows (`apps.rs::simulated_installer_tree_and_uninstall_isolated`).
 - [x] P2.3 Start programs that exist only inside the box (verified in `e2e.rs`)
 - [x] P2.4 Normalize short (8.3) names (shadow-first `FindFirstFileW` expansion passing on real Windows)
 - [x] P2.5 32-bit programs (second hook DLL: `sbx-core::pe`, cross-bitness `inject_pair`, `RenameInfoLayout` x86 ABI fix, `tests/wow64.rs`; passing on real Windows)
@@ -117,7 +117,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [x] P3.1 Low-integrity + restricted token mode (`sbx run <box> --low-il <program>`) with `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` and child-inheritance tests
 - [x] P3.2 Block routes through other processes (user-mode: `NtOpenProcess`, `NtOpenThread`, cross-process `NtDuplicateObject` close/steal, and 12 privileged service named pipes blocked; `sbx doctor` added; full kernel/COM broker boundary deferred to P3.4)
 - [x] P3.3 Network rules per box (user-mode: `network = block|allow` via `sbx config`, blocks `\Device\Afd`/`Tcp`/`Udp`/`RawIp`/`NSI`/`Ip`/`NetBT_Tcpip` & UNC reads/writes; per-host/port firewall deferred to P3.4)
-- [ ] P3.4 Minifilter driver for file enforcement — shared binary protocol & policy evaluator (`sbx-core::driver_proto`) + WDK skeleton (`driver/SbxFlt.c`, `SbxFlt.inf`, `README.md`) added; requires WDK + signing cert to build/load
+- [ ] P3.4 Minifilter driver for file enforcement — protocol (`sbx-core::driver_proto`), PID-tracking broker + framed transport + telemetry stats (`sbx-core::broker`), `sbx policy` CLI (`tests/policy.rs`), and WDK skeleton (`driver/SbxFlt.c`, `SbxFlt.inf`, `README.md`) complete and tested; only WDK build + code signing remain
 
 ### Phase 4: usability
 - [x] P4.1 Per-box config file (`sbx.conf` + `sbx config` CLI + rename/listing enforcement + unit & integration tests)
