@@ -214,7 +214,11 @@ FLT_PREOP_CALLBACK_STATUS SbxFltPreSetInfo(
 {
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(CompletionContext);
-    return SbxFltQueryPolicy(Data, SbxOpSetInformation, 0, 0, 0);
+    FILE_INFORMATION_CLASS cls = Data->Iopb->Parameters.SetFileInformation.FileInformationClass;
+    UCHAR op = (cls == FileDispositionInformation || cls == (FILE_INFORMATION_CLASS)64)
+        ? SbxOpDelete
+        : SbxOpSetInformation;
+    return SbxFltQueryPolicy(Data, op, 0, 0, 0);
 }
 
 NTSTATUS SbxFltUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags)
