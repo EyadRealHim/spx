@@ -1,0 +1,64 @@
+;;;
+;;; SbxFlt.inf - WDK minifilter installation template for sbx (P3.4)
+;;; Replace the placeholder altitude with a Microsoft-allocated altitude before shipping.
+;;;
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = "ActivityMonitor"
+ClassGuid   = {b86dff51-a31e-4bac-b3cf-e8cfe75c9fc2}
+Provider    = %ProviderName%
+DriverVer   = 12/25/2026,0.1.0.0
+CatalogFile = SbxFlt.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[DefaultInstall.NTamd64]
+OptionDesc = %ServiceDescription%
+CopyFiles  = SbxFlt.DriverFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = %ServiceName%,,SbxFlt.Service
+
+[DefaultUninstall.NTamd64]
+LegacyUninstall = 1
+DelFiles        = SbxFlt.DriverFiles
+
+[DefaultUninstall.NTamd64.Services]
+DelService = %ServiceName%,0x200
+
+[SbxFlt.Service]
+DisplayName    = %ServiceName%
+Description    = %ServiceDescription%
+ServiceBinary  = %12%\SbxFlt.sys
+Dependencies   = "FltMgr"
+ServiceType    = 2 ; SERVICE_FILE_SYSTEM_DRIVER
+StartType      = 3 ; SERVICE_DEMAND_START
+ErrorControl   = 1 ; SERVICE_ERROR_NORMAL
+LoadOrderGroup = "FSFilter Activity Monitor"
+AddReg         = SbxFlt.AddRegistry
+
+[SbxFlt.AddRegistry]
+HKR,,"SupportedFeatures",0x00010001,0x3
+HKR,"Instances","DefaultInstance",0x00000000,%DefaultInstance%
+HKR,"Instances\"%DefaultInstance%,"Altitude",0x00000000,%InstanceAltitude%
+HKR,"Instances\"%DefaultInstance%,"Flags",0x00010001,0x0
+
+[SbxFlt.DriverFiles]
+SbxFlt.sys
+
+[SourceDisksFiles]
+SbxFlt.sys = 1,,
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[Strings]
+ProviderName       = "sbx"
+ServiceName        = "SbxFlt"
+ServiceDescription = "sbx kernel file-isolation minifilter (prototype)"
+DefaultInstance    = "SbxFlt Instance"
+InstanceAltitude   = "370030" ; Placeholder dev altitude - request an official one from Microsoft.
+DiskName           = "sbx Minifilter Installation Disk"

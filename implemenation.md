@@ -109,7 +109,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
   - [ ] An installer: not tried.
 - [x] P2.3 Start programs that exist only inside the box (verified in `e2e.rs`)
 - [x] P2.4 Normalize short (8.3) names (shadow-first `FindFirstFileW` expansion passing on real Windows)
-- [ ] P2.5 32-bit programs (second hook DLL) — code & tests added (`sbx-core::pe`, cross-bitness `inject_pair`, `sbx_hook32.dll` install/doctor checks, `tests/wow64.rs`); pending Windows build/run verification with `i686` target
+- [x] P2.5 32-bit programs (second hook DLL: `sbx-core::pe`, cross-bitness `inject_pair`, `RenameInfoLayout` x86 ABI fix, `tests/wow64.rs`; passing on real Windows)
 - [x] P2.6 Virtualize the registry instead of blocking writes (CoW read-through, ancestor-aware key whiteouts, `NtOpenKeyEx`, cleanup on `sbx delete`; verified on Windows)
 - [x] P2.7 Drop cached folder listings when a handle is closed by `DuplicateHandle` (verified in `e2e.rs`)
 
@@ -117,7 +117,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [x] P3.1 Low-integrity + restricted token mode (`sbx run <box> --low-il <program>`) with `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` and child-inheritance tests
 - [x] P3.2 Block routes through other processes (user-mode: `NtOpenProcess`, `NtOpenThread`, cross-process `NtDuplicateObject` close/steal, and 12 privileged service named pipes blocked; `sbx doctor` added; full kernel/COM broker boundary deferred to P3.4)
 - [x] P3.3 Network rules per box (user-mode: `network = block|allow` via `sbx config`, blocks `\Device\Afd`/`Tcp`/`Udp`/`RawIp`/`NSI`/`Ip`/`NetBT_Tcpip` & UNC reads/writes; per-host/port firewall deferred to P3.4)
-- [ ] P3.4 Minifilter driver for file enforcement
+- [ ] P3.4 Minifilter driver for file enforcement — shared binary protocol & policy evaluator (`sbx-core::driver_proto`) + WDK skeleton (`driver/SbxFlt.c`, `SbxFlt.inf`, `README.md`) added; requires WDK + signing cert to build/load
 
 ### Phase 4: usability
 - [x] P4.1 Per-box config file (`sbx.conf` + `sbx config` CLI + rename/listing enforcement + unit & integration tests)

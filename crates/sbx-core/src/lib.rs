@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod dirinfo;
+pub mod driver_proto;
 pub mod pe;
 pub mod registry;
 pub mod security;
