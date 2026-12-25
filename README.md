@@ -1,75 +1,58 @@
 # sbx
 
-A small Sandboxie-Plus style tool in Rust: run a Windows program in a box, see what it
-changed, keep what you want, delete the rest.
+A Sandboxie-Plus style isolation tool in Rust: run a Windows program in a box, see what it
+changed, keep what you want, and throw the rest away.
 
-> **Prototype. Not a security boundary. Do not run malware or anything you don't trust.**
-> It has been tested on Wine only, never on real Windows.
+> **Not yet a full kernel security boundary.** User-mode hooks plus optional `--low-il`
+> restricted tokens block common escape paths, and the full workspace suite is verified on
+> real Windows, but a program that makes direct syscalls can still bypass user-mode hooks
+> until a minifilter driver (`P3.4`) is added.
 
-## Build (on Windows)
+## Build and test (on Windows)
 
 Install Rust from https://rustup.rs with the default MSVC toolchain, then:
 
-```
-cargo build --release
-cargo test --release
+```powershell
+cargo build --release --workspace
+cargo test --release --workspace -- --nocapture
 ```
 
 Keep `sbx.exe` and `sbx_hook.dll` (both in `target\release`) in the same folder.
 
-## First try
+## Commands
 
-In a test folder that holds nothing important:
-
+```powershell
+sbx run <box> [--low-il] <program> [args...]
+sbx list
+sbx status <box>
+sbx files <box>
+sbx recover <box> <file> [dest] [--force]
+sbx config <box>
+sbx config <box> block <path>
+sbx config <box> passthrough <path>
+sbx config <box> network block|allow
+sbx config <box> clear
+sbx doctor
+sbx delete <box>
 ```
-echo original> note.txt
-sbx run test cmd
-    echo changed> note.txt
-    echo hello> new.txt
-    dir
-    exit
-type note.txt          -> original
-sbx files test         -> note.txt modified, new.txt new
-sbx recover test new.txt
-sbx delete test
-```
 
-If `sbx files` does not list a change, **assume it went to the real disk**.
-
-## Browsers
-
-A browser that is already running takes over a new launch, outside the box. To prevent this,
-`sbx` starts Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Thorium with a separate
-profile kept in the box. It has none of your bookmarks or logins, and `sbx delete` throws it
-away. Passing your own `--user-data-dir=` turns this off. Firefox must be closed first.
-
-Child processes that Windows already sandboxes (below medium integrity, such as browser
-tabs) do not get the DLL, because it gets in the way of the browser's own sandbox. They
-cannot write ordinary files, but can write where Windows lets low-integrity programs write,
-such as `AppData\LocalLow`, and that is not redirected. `sbx.log` in the box folder says
-what happened to each child process.
+Boxes are kept in `%LOCALAPPDATA%\sbx\boxes` (override with `SBX_HOME`).
 
 ## What works
 
-- New, changed, deleted and renamed files stay in the box
-- Folder listings show the real and box contents merged
-- Child processes are boxed too
-- Registry changes are refused (reads work)
-- Writes to network shares and raw disks are refused
+- Copy-on-write file redirection for create, open, append, truncate, delete, and rename
+- Merged folder listings with deleted entries and `block`-ruled paths hidden
+- Short (8.3) name normalization and box-only executables
+- Per-box registry virtualization (copy-on-write under `HKCU\Software\sbx\boxes\<name>`, ancestor-aware key whiteouts, cleanup on `sbx delete`)
+- Per-box `sbx.conf` rules (`block`, `passthrough`, `network = block|allow`)
+- Optional `--low-il` Low Integrity token mode (with hook DLL still active for config/network/IPC enforcement)
+- Cross-process hardening (`NtOpenProcess`, `NtOpenThread`, cross-process `NtDuplicateObject` close/steal, privileged Windows service named pipes)
+- Child processes are boxed automatically via Job objects and DLL injection
 
-## What gets out of the box
+## Remaining limitations
 
-- Programs that make system calls directly, skipping the hooked functions
-- Work done by another process on the program's behalf: admin (UAC) prompts, COM,
-  services, scheduled tasks, Store apps such as the Windows 11 Notepad, and apps that
-  hand off to an already running copy (browsers often do)
-- Code that opens another process and injects into it
-- Network access, clipboard, screen and keyboard are not restricted at all
-
-## Other limitations
-
-- 64-bit programs only; 32-bit children are blocked
-- Programs that need to write the registry may fail
-- An `.exe` created inside the box may not start on real Windows
-- Short (8.3) paths like `PROGRA~1` are treated as separate from the long path
-- Antivirus software may flag the DLL injection
+- 64-bit programs only (`P2.5` 32-bit hook DLL not built yet)
+- No kernel minifilter driver yet (`P3.4`), so direct syscalls can bypass user-mode hooks
+- Full COM / out-of-process broker isolation requires kernel/broker support
+- No GUI yet (`P4.2`)
+- Antivirus software may flag DLL injection

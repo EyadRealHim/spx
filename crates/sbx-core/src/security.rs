@@ -75,13 +75,19 @@ pub fn should_block_open_thread(self_pid: u32, target_pid: u32, access: u32) -> 
 
 
 /// Privileged Windows RPC/service named pipes that could be used to escape the box.
-const BLOCKED_IPC_PIPES: &[&str] = &[
+pub const BLOCKED_IPC_PIPES: &[&str] = &[
     "svcctl",   // Service Control Manager
     "atsvc",    // Task Scheduler
     "samr",     // Security Account Manager
     "lsarpc",   // Local Security Authority
     "eventlog", // Event Log service
     "winreg",   // Remote Registry
+    "srvsvc",   // Server service (shares/sessions)
+    "wkssvc",   // Workstation service
+    "spoolss",  // Print Spooler RPC
+    "netlogon", // Netlogon RPC
+    "scerpc",   // Security Configuration Editor
+    "ntsvcs",   // Legacy Services pipe
 ];
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -253,5 +259,16 @@ mod tests {
         assert!(is_afd_device(r"\DEVICE\AFD\AsyncConnectHlp"));
         assert!(!is_afd_device(r"\Device\AfdOther"));
         assert!(!is_afd_device(r"\??\C:\Device\Afd"));
+    }
+
+    #[test]
+    fn blocks_extended_admin_pipes_and_keeps_epmapper() {
+        for name in ["srvsvc", "wkssvc", "spoolss", "netlogon", "scerpc", "ntsvcs"] {
+            assert!(is_blocked_ipc_pipe(&format!(r"\Device\NamedPipe\{name}")));
+            assert!(is_blocked_ipc_pipe(&format!(r"\??\pipe\{}", name.to_ascii_uppercase())));
+        }
+        // Standard RPC endpoint mapper and browser IPC pipes remain allowed.
+        assert!(!is_blocked_ipc_pipe(r"\Device\NamedPipe\epmapper"));
+        assert!(!is_blocked_ipc_pipe(r"\Device\NamedPipe\mojo.1234.5678.90"));
     }
 }

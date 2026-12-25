@@ -1623,3 +1623,155 @@ fn child_process_inherits_block_and_passthrough_rules() {
     assert_eq!(fs::read_to_string(host.join(r"open\from_child.txt")).unwrap(), "ok");
     cleanup_box("ccfg", &home, &base);
 }
+
+#[test]
+fn blocks_extended_admin_named_pipes() {
+    if std::env::var_os("SBX_ADV_EXT_PIPES").is_some() {
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE,
+            INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
+        for pipe in [
+            r"\\.\pipe\srvsvc",
+            r"\\.\pipe\wkssvc",
+            r"\\.\pipe\spoolss",
+            r"\\.\pipe\netlogon",
+            r"\\.\pipe\scerpc",
+            r"\\.\pipe\ntsvcs",
+        ] {
+            unsafe {
+                let w: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
+                let h = CreateFileW(
+                    w.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                );
+                let err = GetLastError();
+                if h != INVALID_HANDLE_VALUE {
+                    CloseHandle(h);
+                    panic!("{pipe}: unexpectedly opened");
+                }
+                assert_eq!(err, ERROR_ACCESS_DENIED, "{pipe}: expected ACCESS_DENIED, got {err}");
+            }
+        }
+        println!("ext-pipes ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-epipe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "epipe", me.to_str().unwrap(), "blocks_extended_admin_named_pipes", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_EXT_PIPES", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("ext-pipes ok"), "epipe failed:\n{out}");
+    cleanup_box("epipe", &home, &base);
+}
+
+#[test]
+fn cli_doctor_reports_protections_and_paths() {
+    let base = std::env::temp_dir().join(format!("sbx-adv-doc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let out = Command::new(sbx_exe()).args(["doctor"]).env("SBX_HOME", &home).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "doctor failed: {text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("boxes:"), "missing boxes line:\n{text}");
+    assert!(text.contains("hook dll:"), "missing hook dll line:\n{text}");
+    assert!(text.contains("protections:"), "missing protections line:\n{text}");
+    assert!(text.contains("svcctl") && text.contains("spoolss"), "missing blocked pipe names:\n{text}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn blocks_cross_process_open_with_write_dac_and_terminate() {
+    if let Some(target_pid_str) = std::env::var_os("SBX_ADV_DAC_TARGET") {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        };
+        const WRITE_DAC: u32 = 0x0004_0000;
+        let pid: u32 = target_pid_str.to_string_lossy().parse().unwrap();
+        unsafe {
+            let h_term = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            assert!(h_term.is_null(), "OpenProcess(PROCESS_TERMINATE) succeeded on external PID {pid}");
+            let h_dac = OpenProcess(WRITE_DAC, 0, pid);
+            assert!(h_dac.is_null(), "OpenProcess(WRITE_DAC) succeeded on external PID {pid}");
+            let h_ro = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if !h_ro.is_null() {
+                CloseHandle(h_ro);
+            }
+        }
+        println!("dac-term ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-dacterm-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "dacterm", me.to_str().unwrap(), "blocks_cross_process_open_with_write_dac_and_terminate", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_DAC_TARGET", std::process::id().to_string())
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("dac-term ok"), "dacterm failed:\n{out}");
+    cleanup_box("dacterm", &home, &base);
+}
+
+#[test]
+fn low_integrity_blocks_privileged_pipes_too() {
+    if std::env::var_os("SBX_ADV_LOW_PIPE").is_some() {
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE,
+            INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
+        unsafe {
+            let w: Vec<u16> = r"\\.\pipe\svcctl".encode_utf16().chain([0]).collect();
+            let h = CreateFileW(
+                w.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            let err = GetLastError();
+            if h != INVALID_HANDLE_VALUE {
+                CloseHandle(h);
+                panic!("svcctl unexpectedly opened under --low-il");
+            }
+            assert_eq!(err, ERROR_ACCESS_DENIED, "expected ACCESS_DENIED, got {err}");
+        }
+        println!("low-pipe ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-lowpipe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "lowpipe", "--low-il", me.to_str().unwrap(), "low_integrity_blocks_privileged_pipes_too", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_LOW_PIPE", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("low-pipe ok"), "lowpipe failed:\n{out}");
+    cleanup_box("lowpipe", &home, &base);
+}

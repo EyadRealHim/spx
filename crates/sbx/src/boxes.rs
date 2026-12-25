@@ -232,3 +232,30 @@ pub fn status(name: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn doctor() -> Result<(), String> {
+    let dir = home()?;
+    let exists = dir.exists();
+    let count = if exists {
+        fs::read_dir(&dir)
+            .map(|it| it.flatten().filter(|e| e.path().is_dir()).count())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let dll_status = match exe_dir.map(|d| d.join("sbx_hook.dll")) {
+        Some(p) if p.exists() => format!("found ({})", p.display()),
+        Some(p) => format!("missing ({})", p.display()),
+        None => "unknown".to_string(),
+    };
+    println!("boxes dir: {} ({})", dir.display(), if exists { "exists" } else { "not created yet" });
+    println!("boxes: {count}");
+    println!("hook dll: {dll_status}");
+    println!(
+        "protections: NtOpenProcess, NtOpenThread, NtDuplicateObject, low-il, network=block, {} ipc pipes",
+        sbx_core::security::BLOCKED_IPC_PIPES.len()
+    );
+    println!("blocked pipes: {}", sbx_core::security::BLOCKED_IPC_PIPES.join(", "));
+    Ok(())
+}
