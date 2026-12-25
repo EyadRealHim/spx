@@ -100,6 +100,24 @@ impl BoxConfig {
             }
         })
     }
+
+    /// Validate and normalize a CLI rule (`block` or `passthrough` + drive path).
+    pub fn validate_rule(kind: &str, raw_path: &str) -> Result<(&'static str, String), String> {
+        let canonical = match kind.trim().to_ascii_lowercase().as_str() {
+            "block" => "block",
+            "passthrough" | "pass-through" | "open" => "passthrough",
+            other => return Err(format!("unknown config rule '{other}' (expected 'block' or 'passthrough')")),
+        };
+        let prefix = normalize_prefix(raw_path)
+            .ok_or_else(|| format!("expected a drive path like C:\\Folder, got '{raw_path}'"))?;
+        Ok((canonical, prefix))
+    }
+
+    /// Check whether this normalized rule is already present (case-insensitively).
+    pub fn has_rule(&self, kind: &str, prefix: &str) -> bool {
+        let list = if kind == "block" { &self.block } else { &self.passthrough };
+        list.iter().any(|p| p.eq_ignore_ascii_case(prefix))
+    }
 }
 
 #[cfg(test)]
@@ -141,5 +159,19 @@ mod tests {
         assert!(cfg.may_block_in(&VPath::new('C', "")));
         assert!(cfg.may_block_in(&VPath::new('C', r"Secrets")));
         assert!(!cfg.may_block_in(&VPath::new('C', r"Work")));
+    }
+
+    #[test]
+    fn validates_and_deduplicates_rules() {
+        let (k, p) = BoxConfig::validate_rule("PASS-THROUGH", r"c:/Shared/").unwrap();
+        assert_eq!((k, p.as_str()), ("passthrough", r"C:\Shared"));
+        assert!(BoxConfig::validate_rule("deny", r"C:\Foo").is_err());
+        assert!(BoxConfig::validate_rule("block", "relative/path").is_err());
+        let root_ok = BoxConfig::validate_rule("block", "D:/").unwrap();
+        assert_eq!(root_ok, ("block", r"D:\".to_string()));
+
+        let cfg = BoxConfig::parse(r"passthrough = c:\shared");
+        assert!(cfg.has_rule("passthrough", r"C:\Shared"));
+        assert!(!cfg.has_rule("block", r"C:\Shared"));
     }
 }

@@ -120,5 +120,5 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 - [ ] P3.4 Minifilter driver for file enforcement
 
 ### Phase 4: usability
-- [x] P4.1 Per-box config file (`sbx.conf`: `block` and `passthrough` rules + unit and integration tests)
+- [x] P4.1 Per-box config file (`sbx.conf` + `sbx config` CLI + rename/listing enforcement + unit & integration tests)
 - [ ] P4.2 GUI

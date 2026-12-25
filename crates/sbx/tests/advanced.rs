@@ -665,3 +665,154 @@ fn blocked_paths_hidden_from_dir_listing() {
     assert!(run.status.success() && out.contains("listblk ok"), "listblk failed:\n{out}");
     cleanup_box("listblk", &home, &base);
 }
+
+#[test]
+fn cli_config_command_end_to_end() {
+    let base = std::env::temp_dir().join(format!("sbx-adv-clicfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    let secret = host.join("secret");
+    let shared = host.join("shared");
+    fs::create_dir_all(&secret).unwrap();
+    fs::create_dir_all(&shared).unwrap();
+
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+
+    // Add block + passthrough rules via CLI.
+    let add_b = sbx(&["config", "clicfg", "block", secret.to_str().unwrap()]);
+    assert!(add_b.status.success(), "config block failed: {}", String::from_utf8_lossy(&add_b.stderr));
+    let dup_b = sbx(&["config", "clicfg", "block", secret.to_str().unwrap()]);
+    assert!(dup_b.status.success() && String::from_utf8_lossy(&dup_b.stdout).contains("already set"));
+    let add_p = sbx(&["config", "clicfg", "passthrough", shared.to_str().unwrap()]);
+    assert!(add_p.status.success(), "config passthrough failed");
+
+    // Invalid rule kind is rejected.
+    let bad = sbx(&["config", "clicfg", "invalid", secret.to_str().unwrap()]);
+    assert!(!bad.status.success(), "invalid config rule unexpectedly succeeded");
+
+    // Show displays both rules.
+    let show = sbx(&["config", "clicfg"]);
+    let show_out = String::from_utf8_lossy(&show.stdout);
+    assert!(show.status.success() && show_out.contains("block =") && show_out.contains("passthrough ="), "{show_out}");
+
+    // Clear removes sbx.conf.
+    let clr = sbx(&["config", "clicfg", "clear"]);
+    assert!(clr.status.success());
+    let show_after = sbx(&["config", "clicfg"]);
+    assert!(String::from_utf8_lossy(&show_after.stdout).contains("no config rules"));
+
+    cleanup_box("clicfg", &home, &base);
+}
+
+#[test]
+fn rename_respects_blocked_config_paths() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_RENBLK") {
+        let dir = Path::new(&dir);
+        let src = dir.join("normal.txt");
+        let dst = dir.join(r"secret\smuggled.txt");
+        assert!(fs::write(&src, "hello").is_ok());
+        assert!(fs::rename(&src, &dst).is_err(), "rename into blocked directory should fail");
+        println!("renblk ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-renblk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    let box_dir = home.join("renblk");
+    fs::create_dir_all(host.join("secret")).unwrap();
+    fs::create_dir_all(&box_dir).unwrap();
+    fs::write(box_dir.join("sbx.conf"), format!("block = {}\n", host.join("secret").display())).unwrap();
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "renblk", me.to_str().unwrap(), "rename_respects_blocked_config_paths", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_RENBLK", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("renblk ok"), "renblk failed:\n{out}");
+    assert!(!host.join(r"secret\smuggled.txt").exists());
+    cleanup_box("renblk", &home, &base);
+}
+
+#[test]
+fn blocks_external_thread_hijack_open() {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThreadId, OpenThread, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_CONTEXT,
+        THREAD_SUSPEND_RESUME,
+    };
+
+    if let Some(tid_str) = std::env::var_os("SBX_ADV_EXT_TID") {
+        let ext_tid: u32 = tid_str.to_string_lossy().parse().expect("valid ext tid");
+        unsafe {
+            let ro = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, ext_tid);
+            assert!(!ro.is_null(), "read-only OpenThread on external tid failed");
+            CloseHandle(ro);
+
+            for (label, access) in [
+                ("SET_CONTEXT", THREAD_SET_CONTEXT),
+                ("SUSPEND_RESUME", THREAD_SUSPEND_RESUME),
+            ] {
+                let h = OpenThread(access, 0, ext_tid);
+                let err = GetLastError();
+                if !h.is_null() {
+                    CloseHandle(h);
+                    panic!("{label} OpenThread on external tid unexpectedly succeeded");
+                }
+                assert_eq!(err, ERROR_ACCESS_DENIED, "{label}: expected ACCESS_DENIED, got {err}");
+            }
+
+            let me = OpenThread(THREAD_SET_CONTEXT, 0, GetCurrentThreadId());
+            assert!(!me.is_null(), "self OpenThread(THREAD_SET_CONTEXT) failed");
+            CloseHandle(me);
+        }
+        println!("thread-guard ok");
+        return;
+    }
+
+    let mut sleeper = Command::new("cmd")
+        .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+        .spawn()
+        .expect("spawn external sleeper");
+    let ext_pid = sleeper.id();
+
+    let ext_tid = unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        assert_ne!(snap, INVALID_HANDLE_VALUE, "CreateToolhelp32Snapshot failed");
+        let mut te: THREADENTRY32 = std::mem::zeroed();
+        te.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut found = None;
+        let mut ok = Thread32First(snap, &mut te);
+        while ok != 0 {
+            if te.th32OwnerProcessID == ext_pid {
+                found = Some(te.th32ThreadID);
+                break;
+            }
+            ok = Thread32Next(snap, &mut te);
+        }
+        CloseHandle(snap);
+        found.expect("could not find thread belonging to external sleeper")
+    };
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-thr-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "thrguard", me.to_str().unwrap(), "blocks_external_thread_hijack_open", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_EXT_TID", ext_tid.to_string())
+        .output()
+        .unwrap();
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("thread-guard ok"), "thread-guard failed:\n{out}");
+    cleanup_box("thrguard", &home, &base);
+}

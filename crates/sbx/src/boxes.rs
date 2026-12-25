@@ -1,5 +1,6 @@
 //! Box folders on disk.
 
+use sbx_core::config::{BoxConfig, CONFIG_FILE};
 use sbx_core::{classify, BoxLayout, NtTarget, VPath, WHITEOUT_SUFFIX};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -156,5 +157,42 @@ pub fn recover(name: &str, file: &str, dest: Option<&str>, force: bool) -> Resul
     }
     fs::copy(&source, &dest).map_err(fail("cannot write", &dest))?;
     println!("recovered to {}", dest.display());
+    Ok(())
+}
+
+pub fn config_show(name: &str) -> Result<(), String> {
+    let path = existing(name)?.join(CONFIG_FILE);
+    match fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => print!("{text}"),
+        Ok(_) | Err(_) => println!("no config rules for '{name}'"),
+    }
+    Ok(())
+}
+
+pub fn config_add(name: &str, kind: &str, raw_path: &str) -> Result<(), String> {
+    let (canonical, prefix) = BoxConfig::validate_rule(kind, raw_path)?;
+    let path = create(name)?.join(CONFIG_FILE);
+    let existing_text = fs::read_to_string(&path).unwrap_or_default();
+    let cfg = BoxConfig::parse(&existing_text);
+    if cfg.has_rule(canonical, &prefix) {
+        println!("{canonical} = {prefix} (already set)");
+        return Ok(());
+    }
+    let mut updated = existing_text;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(&format!("{canonical} = {prefix}\n"));
+    fs::write(&path, updated).map_err(fail("cannot write", &path))?;
+    println!("{canonical} = {prefix}");
+    Ok(())
+}
+
+pub fn config_clear(name: &str) -> Result<(), String> {
+    let path = existing(name)?.join(CONFIG_FILE);
+    if path.exists() {
+        fs::remove_file(&path).map_err(fail("cannot delete", &path))?;
+    }
+    println!("cleared config for '{name}'");
     Ok(())
 }

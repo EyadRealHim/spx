@@ -529,6 +529,11 @@ unsafe fn rename(
         InBox::Mirrored(m) => normalize_short_name(m),
         InBox::Internal => return nt::ACCESS_DENIED,
     };
+    if state().config.policy(&source) == FilePolicy::Block
+        || state().config.policy(&target) == FilePolicy::Block
+    {
+        return nt::ACCESS_DENIED;
+    }
     let same = source.win32().to_lowercase() == target.win32().to_lowercase();
     let target_shadow = layout.shadow(&target);
     if !same && !replace && (Path::new(&target_shadow).exists() || host_exists(&target)) {
