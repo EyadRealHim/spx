@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-    Apple-inspired minimalist WPF desktop manager for sbx.exe.
+    Minimalist Apple-inspired WPF manager for sbx.exe.
 .DESCRIPTION
-    Clean light-mode workspace with box create/rename/delete, launching programs
-    in any box, two Explorer modes (Explore Box shadow folder + Browse Merged
-    inside the sandbox), visual rule management, policy dry-run, and logs/doctor.
+    Clean, airy light-mode interface with minimal chrome:
+      - Sidebar: sbx + '+' button + box list (right-click for Rename/Delete)
+      - Header:  Box title + Run + Explore + '...' menu
+      - Views:   Changes (box-only diff) | Browse (host files + box changes)
 #>
 param(
     [string]$SbxExe = ""
@@ -50,15 +51,16 @@ function Test-ValidBoxName {
     return ($Name -match '^[A-Za-z0-9_-]{1,40}$')
 }
 
-function Get-ShadowPath {
-    param([string]$BoxName, [string]$RealPath)
+function Get-BoxAreaPath {
+    param([string]$BoxName, [string]$Area, [string]$RealPath)
+    if (-not $BoxName -or -not $RealPath) { return $null }
     $clean = $RealPath.Trim().TrimEnd('\')
     if ($clean -match '^([A-Za-z]):\\?(.*)$') {
         $drive = $Matches[1].ToUpper()
         $rest  = $Matches[2]
-        $root  = Get-BoxRoot $BoxName
-        if ($rest) { return (Join-Path (Join-Path $root "drive\$drive") $rest) }
-        return (Join-Path $root "drive\$drive")
+        $base  = Join-Path (Get-BoxRoot $BoxName) "$Area\$drive"
+        if ($rest) { return (Join-Path $base $rest) }
+        return $base
     }
     return $null
 }
@@ -101,20 +103,20 @@ function Show-NameDialog {
     )
     $dlg = New-Object System.Windows.Window
     $dlg.Title = $Title
-    $dlg.Width = 380
-    $dlg.Height = 195
+    $dlg.Width = 360
+    $dlg.Height = 186
     $dlg.ResizeMode = "NoResize"
     $dlg.WindowStartupLocation = "CenterOwner"
     $dlg.Owner = $window
-    $dlg.Background = "#F5F5F7"
+    $dlg.Background = "#FFFFFF"
     $dlg.FontFamily = "Segoe UI"
 
     $stack = New-Object System.Windows.Controls.StackPanel
-    $stack.Margin = "22,20,22,18"
+    $stack.Margin = "22,20,22,16"
 
     $lbl = New-Object System.Windows.Controls.TextBlock
     $lbl.Text = $Prompt
-    $lbl.FontSize = 13
+    $lbl.FontSize = 14
     $lbl.FontWeight = "SemiBold"
     $lbl.Foreground = "#1D1D1F"
     $lbl.Margin = "0,0,0,10"
@@ -125,14 +127,14 @@ function Show-NameDialog {
     $tb.Height = 34
     $tb.Padding = "10,6"
     $tb.FontSize = 13
-    $tb.Background = "#FFFFFF"
+    $tb.Background = "#F5F5F7"
     $tb.BorderBrush = "#D2D2D7"
     $tb.BorderThickness = "1"
     $tb.Margin = "0,0,0,6"
     [void]$stack.Children.Add($tb)
 
     $hint = New-Object System.Windows.Controls.TextBlock
-    $hint.Text = "Letters, digits, '-' and '_' (up to 40 characters)."
+    $hint.Text = "Letters, digits, '-' and '_' (max 40)."
     $hint.FontSize = 11
     $hint.Foreground = "#8E8E93"
     $hint.Margin = "2,0,0,14"
@@ -144,23 +146,23 @@ function Show-NameDialog {
 
     $cancel = New-Object System.Windows.Controls.Button
     $cancel.Content = "Cancel"
-    $cancel.Width = 82
-    $cancel.Height = 32
+    $cancel.Width = 78
+    $cancel.Height = 30
     $cancel.Margin = "0,0,8,0"
-    $cancel.Style = $window.Resources["BtnSecondary"]
+    $cancel.Style = $window.Resources["BtnSubtle"]
     $cancel.IsCancel = $true
     [void]$btns.Children.Add($cancel)
 
     $ok = New-Object System.Windows.Controls.Button
     $ok.Content = "Save"
-    $ok.Width = 82
-    $ok.Height = 32
+    $ok.Width = 78
+    $ok.Height = 30
     $ok.Style = $window.Resources["BtnPrimary"]
     $ok.IsDefault = $true
     $ok.Add_Click({
         $val = $tb.Text.Trim()
         if (-not (Test-ValidBoxName $val)) {
-            $hint.Text = "Invalid name. Use letters, digits, '-' or '_' (max 40)."
+            $hint.Text = "Invalid name. Use letters, digits, '-' or '_'."
             $hint.Foreground = "#FF3B30"
             return
         }
@@ -177,82 +179,282 @@ function Show-NameDialog {
     return $null
 }
 
+function Show-TextDialog {
+    param([string]$Title, [string]$ContentText)
+    $dlg = New-Object System.Windows.Window
+    $dlg.Title = $Title
+    $dlg.Width = 600
+    $dlg.Height = 420
+    $dlg.WindowStartupLocation = "CenterOwner"
+    $dlg.Owner = $window
+    $dlg.Background = "#FFFFFF"
+    $dlg.FontFamily = "Segoe UI"
+
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = "18"
+    $r1 = New-Object System.Windows.Controls.RowDefinition; $r1.Height = "*"
+    $r2 = New-Object System.Windows.Controls.RowDefinition; $r2.Height = "Auto"
+    [void]$grid.RowDefinitions.Add($r1)
+    [void]$grid.RowDefinitions.Add($r2)
+
+    $tb = New-Object System.Windows.Controls.TextBox
+    $tb.Text = $ContentText
+    $tb.IsReadOnly = $true
+    $tb.FontFamily = "Consolas"
+    $tb.FontSize = 12
+    $tb.Background = "#F5F5F7"
+    $tb.BorderBrush = "#E5E5EA"
+    $tb.BorderThickness = "1"
+    $tb.Padding = "12"
+    $tb.VerticalScrollBarVisibility = "Auto"
+    $tb.HorizontalScrollBarVisibility = "Auto"
+    $tb.VerticalContentAlignment = "Top"
+    [System.Windows.Controls.Grid]::SetRow($tb, 0)
+    [void]$grid.Children.Add($tb)
+
+    $close = New-Object System.Windows.Controls.Button
+    $close.Content = "Done"
+    $close.Width = 78
+    $close.Height = 30
+    $close.Margin = "0,12,0,0"
+    $close.HorizontalAlignment = "Right"
+    $close.Style = $window.Resources["BtnSubtle"]
+    $close.IsCancel = $true
+    [System.Windows.Controls.Grid]::SetRow($close, 1)
+    [void]$grid.Children.Add($close)
+
+    $dlg.Content = $grid
+    [void]$dlg.ShowDialog()
+}
+
+function Show-RulesDialog {
+    param([string]$BoxName)
+    $dlg = New-Object System.Windows.Window
+    $dlg.Title = "Rules - $BoxName"
+    $dlg.Width = 520
+    $dlg.Height = 380
+    $dlg.WindowStartupLocation = "CenterOwner"
+    $dlg.Owner = $window
+    $dlg.Background = "#FFFFFF"
+    $dlg.FontFamily = "Segoe UI"
+
+    $grid = New-Object System.Windows.Controls.Grid
+    $grid.Margin = "20"
+    $r0 = New-Object System.Windows.Controls.RowDefinition; $r0.Height = "Auto"
+    $r1 = New-Object System.Windows.Controls.RowDefinition; $r1.Height = "*"
+    $r2 = New-Object System.Windows.Controls.RowDefinition; $r2.Height = "Auto"
+    [void]$grid.RowDefinitions.Add($r0)
+    [void]$grid.RowDefinitions.Add($r1)
+    [void]$grid.RowDefinitions.Add($r2)
+
+    $top = New-Object System.Windows.Controls.StackPanel
+    $top.Orientation = "Horizontal"
+    $top.Margin = "0,0,0,12"
+
+    $btnBlock = New-Object System.Windows.Controls.Button
+    $btnBlock.Content = "+ Block Folder"
+    $btnBlock.Height = 30
+    $btnBlock.Margin = "0,0,8,0"
+    $btnBlock.Style = $window.Resources["BtnSubtle"]
+    [void]$top.Children.Add($btnBlock)
+
+    $btnPass = New-Object System.Windows.Controls.Button
+    $btnPass.Content = "+ Passthrough"
+    $btnPass.Height = 30
+    $btnPass.Margin = "0,0,8,0"
+    $btnPass.Style = $window.Resources["BtnSubtle"]
+    [void]$top.Children.Add($btnPass)
+
+    $btnRemove = New-Object System.Windows.Controls.Button
+    $btnRemove.Content = "Remove"
+    $btnRemove.Height = 30
+    $btnRemove.Style = $window.Resources["BtnSubtle"]
+    [void]$top.Children.Add($btnRemove)
+
+    [System.Windows.Controls.Grid]::SetRow($top, 0)
+    [void]$grid.Children.Add($top)
+
+    $lb = New-Object System.Windows.Controls.ListBox
+    $lb.Background = "#F5F5F7"
+    $lb.BorderBrush = "#E5E5EA"
+    $lb.BorderThickness = "1"
+    $lb.FontFamily = "Consolas"
+    $lb.FontSize = 12
+    $lb.Padding = "4"
+    [System.Windows.Controls.Grid]::SetRow($lb, 1)
+    [void]$grid.Children.Add($lb)
+
+    $loadRules = {
+        $lb.Items.Clear()
+        $cf = Invoke-Sbx @("config", $BoxName)
+        if ($cf.ExitCode -eq 0) {
+            foreach ($line in ($cf.StdOut -split "`r?`n")) {
+                $t = $line.Trim()
+                if ($t -and $t -notlike "no config rules*") { [void]$lb.Items.Add($t) }
+            }
+        }
+    }
+
+    $btnBlock.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        if ($fb.ShowDialog() -eq "OK") {
+            [void](Invoke-Sbx @("config", $BoxName, "block", $fb.SelectedPath))
+            & $loadRules
+        }
+    })
+    $btnPass.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        if ($fb.ShowDialog() -eq "OK") {
+            [void](Invoke-Sbx @("config", $BoxName, "passthrough", $fb.SelectedPath))
+            & $loadRules
+        }
+    })
+    $btnRemove.Add_Click({
+        $sel = [string]$lb.SelectedItem
+        if (-not $sel) { return }
+        if ($sel -match '^\s*(\S+)\s*=\s*(.+)$') {
+            $kind = $Matches[1].Trim()
+            $val  = $Matches[2].Trim()
+            if ($kind -eq "network") {
+                [void](Invoke-Sbx @("config", $BoxName, "network", "allow"))
+            } else {
+                [void](Invoke-Sbx @("config", $BoxName, "remove", $kind, $val))
+            }
+            & $loadRules
+        }
+    })
+
+    $done = New-Object System.Windows.Controls.Button
+    $done.Content = "Done"
+    $done.Width = 78
+    $done.Height = 30
+    $done.Margin = "0,12,0,0"
+    $done.HorizontalAlignment = "Right"
+    $done.Style = $window.Resources["BtnPrimary"]
+    $done.IsCancel = $true
+    [System.Windows.Controls.Grid]::SetRow($done, 2)
+    [void]$grid.Children.Add($done)
+
+    $dlg.Content = $grid
+    & $loadRules
+    [void]$dlg.ShowDialog()
+    Update-BoxView
+}
+
+function Show-PolicyDialog {
+    param([string]$BoxName)
+    $dlg = New-Object System.Windows.Window
+    $dlg.Title = "Policy Check - $BoxName"
+    $dlg.Width = 500
+    $dlg.Height = 230
+    $dlg.ResizeMode = "NoResize"
+    $dlg.WindowStartupLocation = "CenterOwner"
+    $dlg.Owner = $window
+    $dlg.Background = "#FFFFFF"
+    $dlg.FontFamily = "Segoe UI"
+
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $stack.Margin = "20"
+
+    $row = New-Object System.Windows.Controls.Grid
+    $row.Margin = "0,0,0,14"
+    $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = "*"
+    $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = "8"
+    $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = "96"
+    $c3 = New-Object System.Windows.Controls.ColumnDefinition; $c3.Width = "8"
+    $c4 = New-Object System.Windows.Controls.ColumnDefinition; $c4.Width = "Auto"
+    [void]$row.ColumnDefinitions.Add($c0)
+    [void]$row.ColumnDefinitions.Add($c1)
+    [void]$row.ColumnDefinitions.Add($c2)
+    [void]$row.ColumnDefinitions.Add($c3)
+    [void]$row.ColumnDefinitions.Add($c4)
+
+    $tb = New-Object System.Windows.Controls.TextBox
+    $tb.Text = "C:\Temp\example.txt"
+    $tb.Height = 32
+    $tb.FontFamily = "Consolas"
+    $tb.Padding = "8,4"
+    [System.Windows.Controls.Grid]::SetColumn($tb, 0)
+    [void]$row.Children.Add($tb)
+
+    $cmb = New-Object System.Windows.Controls.ComboBox
+    $cmb.Height = 32
+    $cmb.VerticalContentAlignment = "Center"
+    foreach ($op in @("read","write","delete","setinfo")) { [void]$cmb.Items.Add($op) }
+    $cmb.SelectedIndex = 0
+    [System.Windows.Controls.Grid]::SetColumn($cmb, 2)
+    [void]$row.Children.Add($cmb)
+
+    $btn = New-Object System.Windows.Controls.Button
+    $btn.Content = "Check"
+    $btn.Height = 32
+    $btn.Padding = "14,0"
+    $btn.Style = $window.Resources["BtnPrimary"]
+    [System.Windows.Controls.Grid]::SetColumn($btn, 4)
+    [void]$row.Children.Add($btn)
+    [void]$stack.Children.Add($row)
+
+    $resBox = New-Object System.Windows.Controls.Border
+    $resBox.Background = "#F5F5F7"
+    $resBox.CornerRadius = "8"
+    $resBox.Padding = "14,12"
+    $resText = New-Object System.Windows.Controls.TextBlock
+    $resText.Text = "Enter a path to see how this box handles it."
+    $resText.FontFamily = "Consolas"
+    $resText.FontSize = 12
+    $resText.Foreground = "#3A3A3C"
+    $resText.TextWrapping = "Wrap"
+    $resBox.Child = $resText
+    [void]$stack.Children.Add($resBox)
+
+    $btn.Add_Click({
+        $p = $tb.Text.Trim()
+        $op = [string]$cmb.SelectedItem
+        if (-not $p) { return }
+        $r = Invoke-Sbx @("policy", $BoxName, $p, $op)
+        $resText.Text = $r.Output
+    })
+
+    $dlg.Content = $stack
+    [void]$dlg.ShowDialog()
+}
+
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="sbx"
-        Width="1040" Height="680"
-        MinWidth="880" MinHeight="560"
+        Width="920" Height="600"
+        MinWidth="720" MinHeight="480"
         WindowStartupLocation="CenterScreen"
-        Background="#F5F5F7"
+        Background="#FFFFFF"
         Foreground="#1D1D1F"
         FontFamily="Segoe UI"
         FontSize="13">
     <Window.Resources>
-        <!-- Apple-inspired soft button -->
-        <Style x:Key="BtnSecondary" TargetType="Button">
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="Foreground" Value="#1D1D1F"/>
-            <Setter Property="BorderBrush" Value="#D2D2D7"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="13,6"/>
+        <!-- Primary System Blue button -->
+        <Style x:Key="BtnPrimary" TargetType="Button">
+            <Setter Property="Background" Value="#007AFF"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="15,0"/>
             <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#F2F2F7"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#C7C7CC"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#E5E5EA"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Primary System Blue button -->
-        <Style x:Key="BtnPrimary" TargetType="Button" BasedOn="{StaticResource BtnSecondary}">
-            <Setter Property="Background" Value="#007AFF"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#007AFF"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="#0066D6"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#0066D6"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#0055B3"/>
+                                <Setter TargetName="bd" Property="Background" Value="#0052AD"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -260,53 +462,30 @@ function Show-NameDialog {
             </Setter>
         </Style>
 
-        <!-- Subtle destructive button -->
-        <Style x:Key="BtnDanger" TargetType="Button" BasedOn="{StaticResource BtnSecondary}">
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="Foreground" Value="#FF3B30"/>
-            <Setter Property="BorderBrush" Value="#F2D1CF"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#FFF2F1"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#FF3B30"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Quiet sidebar icon/text action -->
-        <Style x:Key="BtnQuiet" TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#3A3A3C"/>
+        <!-- Quiet secondary button -->
+        <Style x:Key="BtnSubtle" TargetType="Button">
+            <Setter Property="Background" Value="#F2F2F7"/>
+            <Setter Property="Foreground" Value="#1D1D1F"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="10,5"/>
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="13,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#E0E0E6"/>
+                                <Setter TargetName="bd" Property="Background" Value="#E5E5EA"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#D4D4DC"/>
+                                <Setter TargetName="bd" Property="Background" Value="#D8D8DF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -314,27 +493,26 @@ function Show-NameDialog {
             </Setter>
         </Style>
 
-        <!-- Clean light TextBox -->
-        <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="Foreground" Value="#1D1D1F"/>
-            <Setter Property="BorderBrush" Value="#D2D2D7"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="10,6"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <!-- Ghost icon button -->
+        <Style x:Key="BtnIcon" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#6E6E73"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="1"/>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsFocused" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#007AFF"/>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#E5E5EA"/>
+                                <Setter Property="Foreground" Value="#1D1D1F"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#D8D8DF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -346,18 +524,18 @@ function Show-NameDialog {
         <Style x:Key="SidebarItem" TargetType="ListBoxItem">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#1D1D1F"/>
-            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Padding" Value="11,7"/>
             <Setter Property="Margin" Value="0,1"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#E2E2E8"/>
+                                <Setter TargetName="bd" Property="Background" Value="#E5E5EA"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="#007AFF"/>
@@ -370,11 +548,11 @@ function Show-NameDialog {
             </Setter>
         </Style>
 
-        <!-- Clean list row -->
+        <!-- Minimal list row -->
         <Style x:Key="CleanRow" TargetType="ListBoxItem">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#1D1D1F"/>
-            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Padding" Value="10,7"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -384,10 +562,10 @@ function Show-NameDialog {
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#F2F2F7"/>
+                                <Setter TargetName="bd" Property="Background" Value="#F5F5F7"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#E8F1FF"/>
+                                <Setter TargetName="bd" Property="Background" Value="#EBF3FF"/>
                                 <Setter Property="Foreground" Value="#0055B3"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -396,17 +574,17 @@ function Show-NameDialog {
             </Setter>
         </Style>
 
-        <!-- Segmented control RadioButton -->
-        <Style x:Key="SegmentTab" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#3A3A3C"/>
+        <!-- Two-way Segmented control -->
+        <Style x:Key="SegTab" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#6E6E73"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Padding" Value="16,6"/>
+            <Setter Property="Padding" Value="18,5"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="bd" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -423,301 +601,178 @@ function Show-NameDialog {
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Minimal TextBox -->
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#F5F5F7"/>
+            <Setter Property="Foreground" Value="#1D1D1F"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="1"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#FFFFFF"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="#007AFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="244"/>
+            <ColumnDefinition Width="220"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- Left Finder-style Sidebar -->
-        <Border Grid.Column="0" Background="#ECECEF" BorderBrush="#DCDCE1" BorderThickness="0,0,1,0">
-            <Grid Margin="14,18,14,14">
+        <!-- Left Sidebar -->
+        <Border Grid.Column="0" Background="#F2F2F7" BorderBrush="#E5E5EA" BorderThickness="0,0,1,0">
+            <Grid Margin="12,16,12,14">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Header -->
-                <StackPanel Grid.Row="0" Margin="6,0,0,16">
-                    <TextBlock Text="sbx" FontSize="20" FontWeight="SemiBold" Foreground="#1D1D1F"/>
-                    <TextBlock Text="Sandboxes" FontSize="12" Foreground="#6E6E73" Margin="0,-1,0,0"/>
-                </StackPanel>
+                <Grid Grid.Row="0" Margin="6,0,2,14">
+                    <TextBlock Text="sbx" FontSize="18" FontWeight="SemiBold" Foreground="#1D1D1F" VerticalAlignment="Center"/>
+                    <Button x:Name="BtnNewBox" Content="+" Width="28" Height="28" FontSize="17"
+                            Style="{StaticResource BtnIcon}" HorizontalAlignment="Right" ToolTip="New box"/>
+                </Grid>
 
-                <!-- New Box primary sidebar button -->
-                <Button x:Name="BtnNewBox" Grid.Row="1" Content="+  New Box" Height="34"
-                        Style="{StaticResource BtnSecondary}" FontWeight="Medium" Margin="0,0,0,16"/>
-
-                <!-- Box list -->
-                <DockPanel Grid.Row="2">
-                    <Grid DockPanel.Dock="Top" Margin="6,0,6,6">
-                        <TextBlock Text="MY BOXES" FontSize="10.5" FontWeight="SemiBold" Foreground="#8E8E93"/>
-                        <TextBlock x:Name="LblBoxCount" Text="0" FontSize="10.5" Foreground="#8E8E93" HorizontalAlignment="Right"/>
-                    </Grid>
-                    <ListBox x:Name="ListBoxes"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             ItemContainerStyle="{StaticResource SidebarItem}"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListBox.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem x:Name="CtxRunBox" Header="Run Program..."/>
-                                <MenuItem x:Name="CtxExploreBox" Header="Explore Box"/>
-                                <MenuItem x:Name="CtxBrowseMerged" Header="Browse Merged"/>
-                                <Separator/>
-                                <MenuItem x:Name="CtxRenameBox" Header="Rename..."/>
-                                <MenuItem x:Name="CtxDeleteBox" Header="Delete"/>
-                            </ContextMenu>
-                        </ListBox.ContextMenu>
-                    </ListBox>
-                </DockPanel>
-
-                <!-- Footer utility row -->
-                <StackPanel Grid.Row="3" Margin="0,10,0,0">
-                    <Border Height="1" Background="#DCDCE1" Margin="0,0,0,8"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="BtnRenameBox" Grid.Column="0" Content="Rename" Style="{StaticResource BtnQuiet}"/>
-                        <Button x:Name="BtnRefresh" Grid.Column="1" Content="Refresh" Style="{StaticResource BtnQuiet}"/>
-                        <Button x:Name="BtnDoctor" Grid.Column="2" Content="Doctor" Style="{StaticResource BtnQuiet}"/>
-                    </Grid>
-                </StackPanel>
+                <ListBox x:Name="ListBoxes"
+                         Grid.Row="1"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         ItemContainerStyle="{StaticResource SidebarItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem x:Name="CtxRunBox" Header="Run Program..."/>
+                            <MenuItem x:Name="CtxExploreBox" Header="Explore in Explorer"/>
+                            <Separator/>
+                            <MenuItem x:Name="CtxRenameBox" Header="Rename..."/>
+                            <MenuItem x:Name="CtxDeleteBox" Header="Delete"/>
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
+                </ListBox>
             </Grid>
         </Border>
 
-        <!-- Right Main Area -->
-        <Grid Grid.Column="1">
+        <!-- Main Workspace -->
+        <Grid Grid.Column="1" Margin="28,22,28,16">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Top Action Header -->
-            <Grid Grid.Row="0" Margin="30,24,30,14">
+            <!-- Header: Title + 3 Clean Actions -->
+            <Grid Grid.Row="0" Margin="0,0,0,18">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <TextBlock x:Name="LblBoxTitle" Text="Select a box" FontSize="24" FontWeight="SemiBold" Foreground="#1D1D1F"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                        <TextBlock x:Name="LblNetworkMeta" Text="Network: -" FontSize="12" Foreground="#6E6E73" Margin="0,0,14,0"/>
-                        <TextBlock x:Name="LblRegistryMeta" Text="Registry: -" FontSize="12" Foreground="#6E6E73"/>
-                    </StackPanel>
+                    <TextBlock x:Name="LblBoxTitle" Text="No box" FontSize="24" FontWeight="SemiBold" Foreground="#1D1D1F"/>
+                    <TextBlock x:Name="LblBoxMeta" Text="Click + to create a box" FontSize="12" Foreground="#8E8E93" Margin="0,2,0,0"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox x:Name="ChkLowIl" Content="Low Integrity" Foreground="#3A3A3C"
-                              VerticalAlignment="Center" Margin="0,0,14,0" FontSize="12.5" Cursor="Hand"
-                              ToolTip="Run with a Low Integrity restricted token (--low-il)"/>
-                    <Button x:Name="BtnDeleteBox" Content="Delete" Style="{StaticResource BtnDanger}" Height="34" Margin="0,0,8,0"/>
-                    <Button x:Name="BtnRun" Content="Run Program..." Style="{StaticResource BtnPrimary}" Height="34" Padding="18,0"/>
+                    <Button x:Name="BtnRun" Content="Run" Height="31" Margin="0,0,8,0" Style="{StaticResource BtnPrimary}"/>
+                    <Button x:Name="BtnExplore" Content="Explore" Height="31" Margin="0,0,6,0" Style="{StaticResource BtnSubtle}" ToolTip="Open box files in Windows Explorer"/>
+                    <Button x:Name="BtnMore" Content="···" Width="31" Height="31" FontSize="14" Style="{StaticResource BtnSubtle}" ToolTip="More actions">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="MoreMenu">
+                                <MenuItem x:Name="MenuRename" Header="Rename Box..."/>
+                                <MenuItem x:Name="MenuDelete" Header="Delete Box"/>
+                                <Separator/>
+                                <MenuItem x:Name="MenuLowIl" Header="Low Integrity Mode" IsCheckable="True"/>
+                                <MenuItem x:Name="MenuToggleNet" Header="Block Network"/>
+                                <MenuItem x:Name="MenuRules" Header="Rules..."/>
+                                <MenuItem x:Name="MenuPolicy" Header="Policy Check..."/>
+                                <Separator/>
+                                <MenuItem x:Name="MenuLogs" Header="View Logs"/>
+                                <MenuItem x:Name="MenuDoctor" Header="Doctor"/>
+                                <MenuItem x:Name="MenuRefresh" Header="Refresh"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                 </StackPanel>
             </Grid>
 
-            <!-- Explorer Mode Cards (Two Distinct Modes) -->
-            <Grid Grid.Row="1" Margin="30,2,30,16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="14"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="14"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <!-- Explore Box (shadow only) -->
-                <Border Grid.Column="0" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="16,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Explore Box" FontSize="13.5" FontWeight="SemiBold" Foreground="#1D1D1F"/>
-                            <TextBlock Text="Only files created or modified inside this box" FontSize="11.5" Foreground="#6E6E73" Margin="0,2,0,0"/>
-                        </StackPanel>
-                        <Button x:Name="BtnExploreBox" Grid.Column="1" Content="Open" Style="{StaticResource BtnSecondary}" Height="30" Padding="14,0"/>
-                    </Grid>
-                </Border>
-
-                <!-- Browse Merged (real + box together) -->
-                <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="16,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Browse Merged" FontSize="13.5" FontWeight="SemiBold" Foreground="#1D1D1F"/>
-                            <TextBlock Text="Original host files and box changes together" FontSize="11.5" Foreground="#6E6E73" Margin="0,2,0,0"/>
-                        </StackPanel>
-                        <Button x:Name="BtnBrowseMerged" Grid.Column="1" Content="Browse" Style="{StaticResource BtnPrimary}" Height="30" Padding="14,0"/>
-                    </Grid>
-                </Border>
-
-                <!-- Compact Change Summary -->
-                <Border Grid.Column="4" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="16,10">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <StackPanel Margin="0,0,14,0" HorizontalAlignment="Center">
-                            <TextBlock x:Name="LblStatNew" Text="0" FontSize="16" FontWeight="SemiBold" Foreground="#34C759" HorizontalAlignment="Center"/>
-                            <TextBlock Text="New" FontSize="10.5" Foreground="#8E8E93" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                        <StackPanel Margin="0,0,14,0" HorizontalAlignment="Center">
-                            <TextBlock x:Name="LblStatMod" Text="0" FontSize="16" FontWeight="SemiBold" Foreground="#FF9500" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Mod" FontSize="10.5" Foreground="#8E8E93" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock x:Name="LblStatDel" Text="0" FontSize="16" FontWeight="SemiBold" Foreground="#FF3B30" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Del" FontSize="10.5" Foreground="#8E8E93" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-            </Grid>
-
-            <!-- Apple-style Segmented Control -->
-            <Border Grid.Row="2" Background="#E5E5EA" CornerRadius="9" Padding="3" HorizontalAlignment="Left" Margin="30,0,30,14">
+            <!-- 2-Way View Switch -->
+            <Border Grid.Row="1" Background="#F2F2F7" CornerRadius="8" Padding="3" HorizontalAlignment="Left" Margin="0,0,0,14">
                 <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="SegFiles" Content="Changes" Style="{StaticResource SegmentTab}" IsChecked="True"/>
-                    <RadioButton x:Name="SegRules" Content="Rules" Style="{StaticResource SegmentTab}"/>
-                    <RadioButton x:Name="SegPolicy" Content="Policy Test" Style="{StaticResource SegmentTab}"/>
-                    <RadioButton x:Name="SegLogs" Content="Logs &amp; Doctor" Style="{StaticResource SegmentTab}"/>
+                    <RadioButton x:Name="SegChanges" Content="Changes" Style="{StaticResource SegTab}" IsChecked="True"/>
+                    <RadioButton x:Name="SegBrowse" Content="Browse" Style="{StaticResource SegTab}"/>
                 </StackPanel>
             </Border>
 
-            <!-- Tab Content Panels -->
-            <Grid Grid.Row="3" Margin="30,0,30,18">
-                <!-- Panel 1: Changes -->
-                <Border x:Name="PanelFiles" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="14">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="4,0,4,10">
-                            <TextBlock Text="Double-click an item to highlight it in Windows Explorer." FontSize="12" Foreground="#8E8E93" VerticalAlignment="Center"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button x:Name="BtnRevealFile" Content="Show in Explorer" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,0"/>
-                                <Button x:Name="BtnRecoverFile" Content="Recover..." Style="{StaticResource BtnSecondary}" Height="30"/>
-                            </StackPanel>
-                        </Grid>
-                        <ListBox x:Name="ListFiles"
-                                 Grid.Row="1"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 FontFamily="Consolas"
-                                 FontSize="12"
-                                 ItemContainerStyle="{StaticResource CleanRow}">
-                            <ListBox.ContextMenu>
-                                <ContextMenu>
-                                    <MenuItem x:Name="CtxRevealFile" Header="Show in Explorer"/>
-                                    <MenuItem x:Name="CtxRecoverFile" Header="Recover to..."/>
-                                </ContextMenu>
-                            </ListBox.ContextMenu>
-                        </ListBox>
-                    </Grid>
-                </Border>
+            <!-- Content Area -->
+            <Grid Grid.Row="2">
+                <!-- View 1: Changes (box-only diff) -->
+                <ListBox x:Name="ListChanges"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         ItemContainerStyle="{StaticResource CleanRow}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem x:Name="CtxRevealChange" Header="Show in Explorer"/>
+                            <MenuItem x:Name="CtxRecoverChange" Header="Recover to..."/>
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
+                </ListBox>
 
-                <!-- Panel 2: Rules -->
-                <Border x:Name="PanelRules" Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="14">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <WrapPanel Grid.Row="0" Margin="4,0,4,10">
-                            <Button x:Name="BtnAddBlock" Content="+ Block Folder" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,4"/>
-                            <Button x:Name="BtnAddPass" Content="+ Passthrough Folder" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,4"/>
-                            <Button x:Name="BtnNetBlock" Content="Block Network" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,4"/>
-                            <Button x:Name="BtnNetAllow" Content="Allow Network" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,4"/>
-                            <Button x:Name="BtnRemoveRule" Content="Remove" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,4"/>
-                            <Button x:Name="BtnClearRules" Content="Clear All" Style="{StaticResource BtnDanger}" Height="30" Margin="0,0,0,4"/>
-                        </WrapPanel>
-                        <ListBox x:Name="ListRules"
-                                 Grid.Row="1"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 FontFamily="Consolas"
-                                 FontSize="12"
-                                 ItemContainerStyle="{StaticResource CleanRow}"/>
-                    </Grid>
-                </Border>
+                <!-- View 2: Browse (host files + box changes together) -->
+                <Grid x:Name="PanelBrowse" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                <!-- Panel 3: Policy Test -->
-                <Border x:Name="PanelPolicy" Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="20">
-                    <StackPanel>
-                        <TextBlock Text="Test how this box handles any path" FontSize="14" FontWeight="SemiBold" Foreground="#1D1D1F"/>
-                        <TextBlock Text="Dry-run against sbx.conf and the minifilter policy engine." FontSize="12" Foreground="#6E6E73" Margin="0,2,0,14"/>
-                        <Grid Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="10"/>
-                                <ColumnDefinition Width="120"/>
-                                <ColumnDefinition Width="10"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtPolicyPath" Grid.Column="0" Height="34" FontFamily="Consolas" Text="C:\Temp\example.txt"/>
-                            <ComboBox x:Name="CmbPolicyOp" Grid.Column="2" Height="34" SelectedIndex="0" VerticalContentAlignment="Center">
-                                <ComboBoxItem Content="read"/>
-                                <ComboBoxItem Content="write"/>
-                                <ComboBoxItem Content="delete"/>
-                                <ComboBoxItem Content="setinfo"/>
-                            </ComboBox>
-                            <Button x:Name="BtnTestPolicy" Grid.Column="4" Content="Evaluate" Height="34" Padding="18,0" Style="{StaticResource BtnPrimary}"/>
-                        </Grid>
-                        <Border Background="#F5F5F7" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="10" Padding="16,14">
-                            <StackPanel>
-                                <TextBlock x:Name="LblPolicyBadge" Text="READY" FontSize="11.5" FontWeight="Bold" Foreground="#8E8E93"/>
-                                <TextBlock x:Name="LblPolicyDetail" Text="Enter a path and click Evaluate."
-                                           FontFamily="Consolas" FontSize="12.5" Foreground="#1D1D1F" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Border>
-
-                <!-- Panel 4: Logs & Doctor -->
-                <Border x:Name="PanelLogs" Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="1" CornerRadius="12" Padding="14">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="4,0,4,10">
-                            <Button x:Name="BtnViewLogs" Content="Load Box Logs" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,0"/>
-                            <Button x:Name="BtnViewDoctor" Content="Run Doctor" Style="{StaticResource BtnSecondary}" Height="30" Margin="0,0,8,0"/>
-                            <Button x:Name="BtnCopyConsole" Content="Copy" Style="{StaticResource BtnSecondary}" Height="30"/>
-                        </StackPanel>
-                        <TextBox x:Name="TxtConsole"
-                                 Grid.Row="1"
-                                 Background="#F5F5F7"
-                                 BorderBrush="#E5E5EA"
-                                 IsReadOnly="True"
-                                 AcceptsReturn="True"
-                                 TextWrapping="NoWrap"
-                                 VerticalScrollBarVisibility="Auto"
-                                 HorizontalScrollBarVisibility="Auto"
-                                 VerticalContentAlignment="Top"
-                                 FontFamily="Consolas"
-                                 FontSize="12"
-                                 Foreground="#1D1D1F"/>
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="BtnBrowseUp" Grid.Column="0" Content="↑" Width="28" Height="28" Margin="0,0,6,0"
+                                Style="{StaticResource BtnIcon}" ToolTip="Parent folder"/>
+                        <TextBox x:Name="TxtBrowsePath" Grid.Column="1" Height="28" FontSize="12" FontFamily="Consolas"/>
+                        <Button x:Name="BtnBrowsePick" Grid.Column="2" Content="Folder..." Height="28" Margin="6,0,0,0"
+                                Style="{StaticResource BtnSubtle}" FontSize="12"/>
                     </Grid>
-                </Border>
+
+                    <ListBox x:Name="ListBrowse"
+                             Grid.Row="1"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ItemContainerStyle="{StaticResource CleanRow}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem x:Name="CtxBrowseOpen" Header="Open"/>
+                                <MenuItem x:Name="CtxBrowseReveal" Header="Show in Explorer"/>
+                                <MenuItem x:Name="CtxBrowseRecover" Header="Recover to..."/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                    </ListBox>
+                </Grid>
             </Grid>
 
-            <!-- Subtle Status Footer -->
-            <Border Grid.Row="4" Background="#EFEFF2" BorderBrush="#DCDCE1" BorderThickness="0,1,0,0" Padding="30,7">
-                <TextBlock x:Name="LblStatus" Text="Ready" FontSize="11.5" Foreground="#6E6E73"/>
-            </Border>
+            <!-- Quiet inline feedback -->
+            <TextBlock x:Name="LblStatus" Grid.Row="3" Text="" FontSize="11.5" Foreground="#8E8E93" Margin="2,10,0,0"/>
         </Grid>
     </Grid>
 </Window>
@@ -726,73 +781,60 @@ function Show-NameDialog {
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [System.Windows.Markup.XamlReader]::Load($reader)
 
-# Bind controls
+# Controls
 $BtnNewBox        = $window.FindName("BtnNewBox")
-$LblBoxCount      = $window.FindName("LblBoxCount")
 $ListBoxes        = $window.FindName("ListBoxes")
-$BtnRenameBox     = $window.FindName("BtnRenameBox")
-$BtnRefresh       = $window.FindName("BtnRefresh")
-$BtnDoctor        = $window.FindName("BtnDoctor")
 $CtxRunBox        = $window.FindName("CtxRunBox")
 $CtxExploreBox    = $window.FindName("CtxExploreBox")
-$CtxBrowseMerged  = $window.FindName("CtxBrowseMerged")
 $CtxRenameBox     = $window.FindName("CtxRenameBox")
 $CtxDeleteBox     = $window.FindName("CtxDeleteBox")
 
 $LblBoxTitle      = $window.FindName("LblBoxTitle")
-$LblNetworkMeta   = $window.FindName("LblNetworkMeta")
-$LblRegistryMeta  = $window.FindName("LblRegistryMeta")
-$ChkLowIl         = $window.FindName("ChkLowIl")
-$BtnDeleteBox     = $window.FindName("BtnDeleteBox")
+$LblBoxMeta       = $window.FindName("LblBoxMeta")
 $BtnRun           = $window.FindName("BtnRun")
+$BtnExplore       = $window.FindName("BtnExplore")
+$BtnMore          = $window.FindName("BtnMore")
+$MoreMenu         = $window.FindName("MoreMenu")
 
-$BtnExploreBox    = $window.FindName("BtnExploreBox")
-$BtnBrowseMerged  = $window.FindName("BtnBrowseMerged")
-$LblStatNew       = $window.FindName("LblStatNew")
-$LblStatMod       = $window.FindName("LblStatMod")
-$LblStatDel       = $window.FindName("LblStatDel")
+$MenuRename       = $window.FindName("MenuRename")
+$MenuDelete       = $window.FindName("MenuDelete")
+$MenuLowIl        = $window.FindName("MenuLowIl")
+$MenuToggleNet    = $window.FindName("MenuToggleNet")
+$MenuRules        = $window.FindName("MenuRules")
+$MenuPolicy       = $window.FindName("MenuPolicy")
+$MenuLogs         = $window.FindName("MenuLogs")
+$MenuDoctor       = $window.FindName("MenuDoctor")
+$MenuRefresh      = $window.FindName("MenuRefresh")
 
-$SegFiles         = $window.FindName("SegFiles")
-$SegRules         = $window.FindName("SegRules")
-$SegPolicy        = $window.FindName("SegPolicy")
-$SegLogs          = $window.FindName("SegLogs")
+$SegChanges       = $window.FindName("SegChanges")
+$SegBrowse        = $window.FindName("SegBrowse")
 
-$PanelFiles       = $window.FindName("PanelFiles")
-$PanelRules       = $window.FindName("PanelRules")
-$PanelPolicy      = $window.FindName("PanelPolicy")
-$PanelLogs        = $window.FindName("PanelLogs")
+$ListChanges      = $window.FindName("ListChanges")
+$CtxRevealChange  = $window.FindName("CtxRevealChange")
+$CtxRecoverChange = $window.FindName("CtxRecoverChange")
 
-$BtnRevealFile    = $window.FindName("BtnRevealFile")
-$BtnRecoverFile   = $window.FindName("BtnRecoverFile")
-$ListFiles        = $window.FindName("ListFiles")
-$CtxRevealFile    = $window.FindName("CtxRevealFile")
-$CtxRecoverFile   = $window.FindName("CtxRecoverFile")
+$PanelBrowse      = $window.FindName("PanelBrowse")
+$BtnBrowseUp      = $window.FindName("BtnBrowseUp")
+$TxtBrowsePath    = $window.FindName("TxtBrowsePath")
+$BtnBrowsePick    = $window.FindName("BtnBrowsePick")
+$ListBrowse       = $window.FindName("ListBrowse")
+$CtxBrowseOpen    = $window.FindName("CtxBrowseOpen")
+$CtxBrowseReveal  = $window.FindName("CtxBrowseReveal")
+$CtxBrowseRecover = $window.FindName("CtxBrowseRecover")
 
-$BtnAddBlock      = $window.FindName("BtnAddBlock")
-$BtnAddPass       = $window.FindName("BtnAddPass")
-$BtnNetBlock      = $window.FindName("BtnNetBlock")
-$BtnNetAllow      = $window.FindName("BtnNetAllow")
-$BtnRemoveRule    = $window.FindName("BtnRemoveRule")
-$BtnClearRules    = $window.FindName("BtnClearRules")
-$ListRules        = $window.FindName("ListRules")
-
-$TxtPolicyPath    = $window.FindName("TxtPolicyPath")
-$CmbPolicyOp      = $window.FindName("CmbPolicyOp")
-$BtnTestPolicy    = $window.FindName("BtnTestPolicy")
-$LblPolicyBadge   = $window.FindName("LblPolicyBadge")
-$LblPolicyDetail  = $window.FindName("LblPolicyDetail")
-
-$BtnViewLogs      = $window.FindName("BtnViewLogs")
-$BtnViewDoctor    = $window.FindName("BtnViewDoctor")
-$BtnCopyConsole   = $window.FindName("BtnCopyConsole")
-$TxtConsole       = $window.FindName("TxtConsole")
 $LblStatus        = $window.FindName("LblStatus")
 
 $bc = [System.Windows.Media.BrushConverter]::new()
-$brushMuted = $bc.ConvertFromString("#6E6E73")
-$brushGreen = $bc.ConvertFromString("#248A3D")
-$brushRed   = $bc.ConvertFromString("#FF3B30")
-$brushBlue  = $bc.ConvertFromString("#007AFF")
+$brushMuted  = $bc.ConvertFromString("#8E8E93")
+$brushText   = $bc.ConvertFromString("#1D1D1F")
+$brushBlue   = $bc.ConvertFromString("#007AFF")
+$brushGreen  = $bc.ConvertFromString("#248A3D")
+$brushOrange = $bc.ConvertFromString("#D97706")
+$brushRed    = $bc.ConvertFromString("#FF3B30")
+
+$script:CurrentNetwork = "allowed"
+$script:CurrentBrowsePath = [Environment]::GetFolderPath("Desktop")
+if (-not (Test-Path $script:CurrentBrowsePath)) { $script:CurrentBrowsePath = "C:\" }
 
 function Set-Status {
     param([string]$Message, [bool]$IsError = $false)
@@ -800,75 +842,189 @@ function Set-Status {
     $LblStatus.Foreground = if ($IsError) { $brushRed } else { $brushMuted }
 }
 
-function Show-Panel {
-    param([string]$Which)
-    $PanelFiles.Visibility  = if ($Which -eq "files")  { "Visible" } else { "Collapsed" }
-    $PanelRules.Visibility  = if ($Which -eq "rules")  { "Visible" } else { "Collapsed" }
-    $PanelPolicy.Visibility = if ($Which -eq "policy") { "Visible" } else { "Collapsed" }
-    $PanelLogs.Visibility   = if ($Which -eq "logs")   { "Visible" } else { "Collapsed" }
-}
-
-$SegFiles.Add_Checked({ Show-Panel "files" })
-$SegRules.Add_Checked({ Show-Panel "rules" })
-$SegPolicy.Add_Checked({ Show-Panel "policy" })
-$SegLogs.Add_Checked({ Show-Panel "logs" })
-
 function Selected-Box {
     if ($ListBoxes.SelectedItem) { return [string]$ListBoxes.SelectedItem }
     return $null
 }
 
+function New-ListRow {
+    param(
+        [string]$Primary,
+        [string]$Badge = "",
+        $BadgeBrush = $null,
+        $TagObj = $null
+    )
+    $item = New-Object System.Windows.Controls.ListBoxItem
+    $item.Style = $window.Resources["CleanRow"]
+    $item.Tag = $TagObj
+
+    $g = New-Object System.Windows.Controls.Grid
+    $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = "*"
+    $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = "Auto"
+    [void]$g.ColumnDefinitions.Add($c0)
+    [void]$g.ColumnDefinitions.Add($c1)
+
+    $tb = New-Object System.Windows.Controls.TextBlock
+    $tb.Text = $Primary
+    $tb.FontSize = 12.5
+    $tb.Foreground = $brushText
+    $tb.TextTrimming = "CharacterEllipsis"
+    [System.Windows.Controls.Grid]::SetColumn($tb, 0)
+    [void]$g.Children.Add($tb)
+
+    if ($Badge) {
+        $bd = New-Object System.Windows.Controls.TextBlock
+        $bd.Text = $Badge
+        $bd.FontSize = 11
+        $bd.FontWeight = "SemiBold"
+        $bd.Foreground = if ($BadgeBrush) { $BadgeBrush } else { $brushMuted }
+        $bd.Margin = "12,0,0,0"
+        $bd.VerticalAlignment = "Center"
+        [System.Windows.Controls.Grid]::SetColumn($bd, 1)
+        [void]$g.Children.Add($bd)
+    }
+
+    $item.Content = $g
+    return $item
+}
+
+function Update-BrowseView {
+    param([string]$FolderPath = "")
+    if ($FolderPath) { $script:CurrentBrowsePath = $FolderPath }
+    $path = $script:CurrentBrowsePath.Trim()
+    if (-not $path) { return }
+    $TxtBrowsePath.Text = $path
+    $ListBrowse.Items.Clear()
+
+    $b = Selected-Box
+    $entries = @{}
+
+    # 1. Host directory entries (real original files)
+    if (Test-Path -LiteralPath $path) {
+        try {
+            foreach ($it in (Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
+                $key = $it.Name.ToLowerInvariant()
+                $entries[$key] = [pscustomobject]@{
+                    Name   = $it.Name
+                    Full   = $it.FullName
+                    Shadow = $null
+                    IsDir  = $it.PSIsContainer
+                    State  = "host"
+                }
+            }
+        } catch {}
+    }
+
+    # 2. Overlay box shadow entries and hide box-deleted entries
+    if ($b) {
+        $shadowDir = Get-BoxAreaPath $b "drive" $path
+        if ($shadowDir -and (Test-Path -LiteralPath $shadowDir)) {
+            try {
+                foreach ($it in (Get-ChildItem -LiteralPath $shadowDir -Force -ErrorAction SilentlyContinue)) {
+                    $key = $it.Name.ToLowerInvariant()
+                    $realFull = Join-Path $path $it.Name
+                    if ($entries.ContainsKey($key)) {
+                        $entries[$key].Shadow = $it.FullName
+                        if (-not $it.PSIsContainer) { $entries[$key].State = "modified" }
+                    } else {
+                        $entries[$key] = [pscustomobject]@{
+                            Name   = $it.Name
+                            Full   = $realFull
+                            Shadow = $it.FullName
+                            IsDir  = $it.PSIsContainer
+                            State  = "new"
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        $deletedDir = Get-BoxAreaPath $b "deleted" $path
+        if ($deletedDir -and (Test-Path -LiteralPath $deletedDir)) {
+            try {
+                foreach ($it in (Get-ChildItem -LiteralPath $deletedDir -Force -ErrorAction SilentlyContinue)) {
+                    $key = $it.Name.ToLowerInvariant()
+                    if ($entries.ContainsKey($key)) { $entries.Remove($key) }
+                }
+            } catch {}
+        }
+    }
+
+    $sorted = $entries.Values | Sort-Object @{ Expression = { -not $_.IsDir } }, Name
+    foreach ($e in $sorted) {
+        $label = if ($e.IsDir) { "$($e.Name)/" } else { $e.Name }
+        $badge = switch ($e.State) {
+            "new"      { "Box" }
+            "modified" { "Modified" }
+            default    { "" }
+        }
+        $bBrush = switch ($e.State) {
+            "new"      { $brushBlue }
+            "modified" { $brushOrange }
+            default    { $brushMuted }
+        }
+        [void]$ListBrowse.Items.Add((New-ListRow -Primary $label -Badge $badge -BadgeBrush $bBrush -TagObj $e))
+    }
+
+    if ($ListBrowse.Items.Count -eq 0) {
+        [void]$ListBrowse.Items.Add((New-ListRow -Primary "Folder is empty" -Badge "" -TagObj $null))
+    }
+}
+
 function Update-BoxView {
     $b = Selected-Box
     if (-not $b) {
-        $LblBoxTitle.Text = "Select a box"
-        $LblNetworkMeta.Text = "Network: -"
-        $LblRegistryMeta.Text = "Registry: -"
-        $LblStatNew.Text = "0"; $LblStatMod.Text = "0"; $LblStatDel.Text = "0"
-        $ListFiles.Items.Clear()
-        $ListRules.Items.Clear()
+        $LblBoxTitle.Text = "No box"
+        $LblBoxMeta.Text = "Click + to create a box"
+        $BtnRun.IsEnabled = $false
+        $BtnExplore.IsEnabled = $false
+        $ListChanges.Items.Clear()
         return
     }
+
     $LblBoxTitle.Text = $b
+    $BtnRun.IsEnabled = $true
+    $BtnExplore.IsEnabled = $true
+
+    $changesSummary = "0 changes"
+    $script:CurrentNetwork = "allowed"
 
     $st = Invoke-Sbx @("status", $b)
     if ($st.ExitCode -eq 0) {
         if ($st.Output -match 'changes:\s*(\d+)\s*new,\s*(\d+)\s*modified,\s*(\d+)\s*deleted') {
-            $LblStatNew.Text = $Matches[1]
-            $LblStatMod.Text = $Matches[2]
-            $LblStatDel.Text = $Matches[3]
+            $total = [int]$Matches[1] + [int]$Matches[2] + [int]$Matches[3]
+            $changesSummary = if ($total -eq 1) { "1 change" } else { "$total changes" }
         }
         if ($st.Output -match 'network:\s*(\S+)') {
-            $LblNetworkMeta.Text = "Network: $($Matches[1])"
-            $LblNetworkMeta.Foreground = if ($Matches[1] -eq "blocked") { $brushRed } else { $brushGreen }
+            $script:CurrentNetwork = $Matches[1]
         }
-        if ($st.Output -match 'registry shadow:\s*(\S+)') {
-            $LblRegistryMeta.Text = "Registry: $($Matches[1])"
-        }
-    } else {
-        $LblStatNew.Text = "0"; $LblStatMod.Text = "0"; $LblStatDel.Text = "0"
-        $LblNetworkMeta.Text = "Network: allowed"
-        $LblNetworkMeta.Foreground = $brushMuted
-        $LblRegistryMeta.Text = "Registry: none"
     }
+    $LblBoxMeta.Text = "$changesSummary  ·  Network $script:CurrentNetwork"
+    $MenuToggleNet.Header = if ($script:CurrentNetwork -eq "blocked") { "Allow Network" } else { "Block Network" }
 
-    $ListFiles.Items.Clear()
+    $ListChanges.Items.Clear()
     $fl = Invoke-Sbx @("files", $b)
     if ($fl.ExitCode -eq 0) {
         foreach ($line in ($fl.StdOut -split "`r?`n")) {
             $t = $line.Trim()
-            if ($t -and $t -ne "no file changes") { [void]$ListFiles.Items.Add($t) }
+            if ($t -match '^(new|modified|deleted)\s+(.+)$') {
+                $kind = $Matches[1]
+                $real = $Matches[2].Trim()
+                $badgeBrush = switch ($kind) {
+                    "new"      { $brushGreen }
+                    "modified" { $brushOrange }
+                    "deleted"  { $brushRed }
+                }
+                $tag = [pscustomobject]@{ Kind = $kind; Real = $real }
+                [void]$ListChanges.Items.Add((New-ListRow -Primary $real -Badge $kind -BadgeBrush $badgeBrush -TagObj $tag))
+            }
         }
+    }
+    if ($ListChanges.Items.Count -eq 0) {
+        [void]$ListChanges.Items.Add((New-ListRow -Primary "No changes yet" -Badge "" -TagObj $null))
     }
 
-    $ListRules.Items.Clear()
-    $cf = Invoke-Sbx @("config", $b)
-    if ($cf.ExitCode -eq 0) {
-        foreach ($line in ($cf.StdOut -split "`r?`n")) {
-            $t = $line.Trim()
-            if ($t -and $t -notlike "no config rules*") { [void]$ListRules.Items.Add($t) }
-        }
-    }
+    if ($SegBrowse.IsChecked) { Update-BrowseView }
 }
 
 function Refresh-Boxes {
@@ -880,7 +1036,6 @@ function Refresh-Boxes {
         $name = $line.Trim()
         if ($name -and $name -notlike "no boxes*") { [void]$ListBoxes.Items.Add($name) }
     }
-    $LblBoxCount.Text = [string]$ListBoxes.Items.Count
     if ($prev -and $ListBoxes.Items.Contains($prev)) {
         $ListBoxes.SelectedItem = $prev
     } elseif ($ListBoxes.Items.Count -gt 0) {
@@ -891,27 +1046,26 @@ function Refresh-Boxes {
 }
 
 function Create-NewBox {
-    $name = Show-NameDialog -Title "New Box" -Prompt "Name your new sandbox"
+    $name = Show-NameDialog -Title "New Box" -Prompt "Name your box"
     if (-not $name) { return }
     $root = Get-BoxRoot $name
-    $drive = Join-Path $root "drive"
     if (Test-Path $root) {
         Refresh-Boxes -SelectName $name
-        Set-Status "Box '$name' already exists."
+        Set-Status "'$name' already exists."
         return
     }
     try {
-        New-Item -ItemType Directory -Force -Path $drive | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $root "drive") | Out-Null
         Refresh-Boxes -SelectName $name
-        Set-Status "Created box '$name'."
+        Set-Status "Created '$name'."
     } catch {
-        Set-Status "Failed to create box '$name': $($_.Exception.Message)" $true
+        Set-Status "Could not create '$name': $($_.Exception.Message)" $true
     }
 }
 
 function Rename-SelectedBox {
     $old = Selected-Box
-    if (-not $old) { Set-Status "Select a box to rename." $true; return }
+    if (-not $old) { return }
     $newName = Show-NameDialog -Title "Rename Box" -Prompt "Rename '$old' to" -DefaultValue $old
     if (-not $newName -or $newName -eq $old) { return }
     $oldRoot = Get-BoxRoot $old
@@ -925,249 +1079,179 @@ function Rename-SelectedBox {
         Refresh-Boxes -SelectName $newName
         Set-Status "Renamed '$old' to '$newName'."
     } catch {
-        Set-Status "Could not rename '$old' (is a program still running in it?): $($_.Exception.Message)" $true
+        Set-Status "Could not rename '$old' (close programs running in it first)." $true
     }
 }
 
 function Delete-SelectedBox {
     $b = Selected-Box
-    if (-not $b) { Set-Status "Select a box to delete." $true; return }
+    if (-not $b) { return }
     $confirm = [System.Windows.MessageBox]::Show(
-        "Delete box '$b' and all of its isolated files and registry changes?",
+        "Delete '$b' and all of its isolated files?",
         "Delete Box",
         [System.Windows.MessageBoxButton]::YesNo,
         [System.Windows.MessageBoxImage]::Warning
     )
     if ($confirm -eq "Yes") {
         $res = Invoke-Sbx @("delete", $b)
-        $msg = if ($res.Output) { $res.Output } else { "Deleted box '$b'." }
-        Set-Status $msg ($res.ExitCode -ne 0)
+        Set-Status $(if ($res.ExitCode -eq 0) { "Deleted '$b'." } else { $res.Output }) ($res.ExitCode -ne 0)
         Refresh-Boxes
     }
 }
 
 function Run-ProgramInBox {
     $b = Selected-Box
-    if (-not $b) { Set-Status "Create or select a box first." $true; return }
+    if (-not $b) { return }
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = "Run Program in '$b'"
     $dlg.Filter = "Executables (*.exe)|*.exe|All files (*.*)|*.*"
     if ($dlg.ShowDialog() -eq "OK") {
         $launchArgs = @("run", $b)
-        if ($ChkLowIl.IsChecked) { $launchArgs += "--low-il" }
+        if ($MenuLowIl.IsChecked) { $launchArgs += "--low-il" }
         $launchArgs += $dlg.FileName
         $argStr = ($launchArgs | ForEach-Object {
             if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
         }) -join ' '
         Start-Process -FilePath $SbxExe -ArgumentList $argStr | Out-Null
-        Set-Status "Launched '$([System.IO.Path]::GetFileName($dlg.FileName))' in '$b'."
+        Set-Status "Launched $([System.IO.Path]::GetFileName($dlg.FileName)) in '$b'."
         Start-Sleep -Milliseconds 350
         Refresh-Boxes -SelectName $b
     }
 }
 
-function Explore-BoxShadow {
+function Explore-Box {
     $b = Selected-Box
-    if (-not $b) { Set-Status "Select a box first." $true; return }
+    if (-not $b) { return }
     $root = Get-BoxRoot $b
     $drive = Join-Path $root "drive"
     $target = if (Test-Path $drive) { $drive } elseif (Test-Path $root) { $root } else { $null }
-    if (-not $target) {
-        Set-Status "Box '$b' has no folder on disk yet." $true
+    if (-not $target) { Set-Status "No folder on disk yet for '$b'." $true; return }
+    Start-Process -FilePath "explorer.exe" -ArgumentList "`"$target`""
+    Set-Status "Opened '$b' in Explorer."
+}
+
+function Reveal-Change {
+    $b = Selected-Box
+    $item = $ListChanges.SelectedItem
+    if (-not $b -or -not $item -or -not $item.Tag) { Explore-Box; return }
+    $shadow = Get-BoxAreaPath $b "drive" $item.Tag.Real
+    if ($shadow -and (Test-Path $shadow)) {
+        Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$shadow`""
         return
     }
-    Start-Process -FilePath "explorer.exe" -ArgumentList "`"$target`""
-    Set-Status "Opened box-only files for '$b' in Windows Explorer."
+    Explore-Box
 }
 
-function Browse-BoxMerged {
+function Recover-Path {
+    param([string]$RealPath)
     $b = Selected-Box
-    if (-not $b) { Set-Status "Select a box first." $true; return }
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dlg.Description = "Choose a folder to browse (merged view: host files + '$b' changes)"
-    $dlg.SelectedPath = [Environment]::GetFolderPath("Desktop")
+    if (-not $b -or -not $RealPath) { return }
+    if ($RealPath.EndsWith("\")) { Set-Status "Select a file, not a folder." $true; return }
+    $dlg = New-Object System.Windows.Forms.SaveFileDialog
+    $dlg.FileName = [System.IO.Path]::GetFileName($RealPath)
     if ($dlg.ShowDialog() -eq "OK") {
-        $folder = $dlg.SelectedPath
-        $launchArgs = @("run", $b)
-        if ($ChkLowIl.IsChecked) { $launchArgs += "--low-il" }
-        $launchArgs += @("C:\Windows\explorer.exe", "/separate,/n,$folder")
-        $argStr = ($launchArgs | ForEach-Object {
-            if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
-        }) -join ' '
-        Start-Process -FilePath $SbxExe -ArgumentList $argStr | Out-Null
-        Set-Status "Opened merged Explorer view for '$folder' inside '$b'."
+        $res = Invoke-Sbx @("recover", $b, $RealPath, $dlg.FileName, "--force")
+        Set-Status $res.Output ($res.ExitCode -ne 0)
     }
 }
 
-function Reveal-SelectedFile {
-    $b = Selected-Box
-    if (-not $b) { Set-Status "Select a box first." $true; return }
-    $sel = [string]$ListFiles.SelectedItem
-    if (-not $sel) { Explore-BoxShadow; return }
-    if ($sel -match '^(new|modified|deleted)\s+(.+)$') {
-        $real = $Matches[2].Trim()
-        $shadow = Get-ShadowPath $b $real
-        if ($shadow -and (Test-Path $shadow)) {
-            Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$shadow`""
-            Set-Status "Revealed '$real' in Windows Explorer."
-            return
-        }
-        $parent = if ($shadow) { Split-Path -Parent $shadow } else { $null }
-        if ($parent -and (Test-Path $parent)) {
-            Start-Process -FilePath "explorer.exe" -ArgumentList "`"$parent`""
-            Set-Status "Opened parent folder in Windows Explorer."
-            return
-        }
+function Open-BrowseSelection {
+    $item = $ListBrowse.SelectedItem
+    if (-not $item -or -not $item.Tag) { return }
+    $e = $item.Tag
+    if ($e.IsDir) {
+        Update-BrowseView $e.Full
+        return
     }
-    Explore-BoxShadow
-}
-
-function Recover-SelectedFile {
-    $b = Selected-Box
-    if (-not $b) { Set-Status "Select a box first." $true; return }
-    $sel = [string]$ListFiles.SelectedItem
-    if (-not $sel) { Set-Status "Select a changed file first." $true; return }
-    if ($sel -match '^(new|modified)\s+(.+)$') {
-        $src = $Matches[2].Trim()
-        if ($src.EndsWith("\")) { Set-Status "Select a file (not a folder) to recover." $true; return }
-        $dlg = New-Object System.Windows.Forms.SaveFileDialog
-        $dlg.FileName = [System.IO.Path]::GetFileName($src)
-        if ($dlg.ShowDialog() -eq "OK") {
-            $res = Invoke-Sbx @("recover", $b, $src, $dlg.FileName, "--force")
-            Set-Status $res.Output ($res.ExitCode -ne 0)
-        }
-    } else {
-        Set-Status "Only new or modified files can be recovered." $true
+    $target = if ($e.Shadow -and (Test-Path $e.Shadow)) { $e.Shadow } else { $e.Full }
+    if (Test-Path $target) {
+        Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$target`""
     }
 }
 
-# Wire events
+# Events
 $ListBoxes.Add_SelectionChanged({ Update-BoxView })
 $BtnNewBox.Add_Click({ Create-NewBox })
-$BtnRenameBox.Add_Click({ Rename-SelectedBox })
-$BtnDeleteBox.Add_Click({ Delete-SelectedBox })
-$BtnRefresh.Add_Click({ Refresh-Boxes; Set-Status "Boxes refreshed." })
 $BtnRun.Add_Click({ Run-ProgramInBox })
-$BtnExploreBox.Add_Click({ Explore-BoxShadow })
-$BtnBrowseMerged.Add_Click({ Browse-BoxMerged })
+$BtnExplore.Add_Click({ Explore-Box })
+$BtnMore.Add_Click({
+    $MoreMenu.PlacementTarget = $BtnMore
+    $MoreMenu.Placement = [System.Windows.Controls.Primitives.PlacementMode]::Bottom
+    $MoreMenu.IsOpen = $true
+})
 
 $CtxRunBox.Add_Click({ Run-ProgramInBox })
-$CtxExploreBox.Add_Click({ Explore-BoxShadow })
-$CtxBrowseMerged.Add_Click({ Browse-BoxMerged })
+$CtxExploreBox.Add_Click({ Explore-Box })
 $CtxRenameBox.Add_Click({ Rename-SelectedBox })
 $CtxDeleteBox.Add_Click({ Delete-SelectedBox })
 
-$BtnRevealFile.Add_Click({ Reveal-SelectedFile })
-$CtxRevealFile.Add_Click({ Reveal-SelectedFile })
-$ListFiles.Add_MouseDoubleClick({ Reveal-SelectedFile })
-$BtnRecoverFile.Add_Click({ Recover-SelectedFile })
-$CtxRecoverFile.Add_Click({ Recover-SelectedFile })
-
-$BtnDoctor.Add_Click({
-    $res = Invoke-Sbx @("doctor")
-    $TxtConsole.Text = $res.Output
-    $SegLogs.IsChecked = $true
-    Set-Status "Doctor check complete."
-})
-$BtnViewDoctor.Add_Click({
-    $res = Invoke-Sbx @("doctor")
-    $TxtConsole.Text = $res.Output
-    Set-Status "Doctor check complete."
-})
-$BtnViewLogs.Add_Click({
-    $b = Selected-Box; if (-not $b) { Set-Status "Select a box first." $true; return }
-    $res = Invoke-Sbx @("logs", $b)
-    $TxtConsole.Text = $res.Output
-    Set-Status "Loaded logs for '$b'." ($res.ExitCode -ne 0)
-})
-$BtnCopyConsole.Add_Click({
-    if ($TxtConsole.Text) {
-        [System.Windows.Clipboard]::SetText($TxtConsole.Text)
-        Set-Status "Copied to clipboard."
-    }
-})
-
-$BtnAddBlock.Add_Click({
-    $b = Selected-Box; if (-not $b) { Set-Status "Select a box first." $true; return }
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    if ($dlg.ShowDialog() -eq "OK") {
-        $res = Invoke-Sbx @("config", $b, "block", $dlg.SelectedPath)
-        Set-Status $res.Output ($res.ExitCode -ne 0)
-        Refresh-Boxes -SelectName $b
-    }
-})
-$BtnAddPass.Add_Click({
-    $b = Selected-Box; if (-not $b) { Set-Status "Select a box first." $true; return }
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    if ($dlg.ShowDialog() -eq "OK") {
-        $res = Invoke-Sbx @("config", $b, "passthrough", $dlg.SelectedPath)
-        Set-Status $res.Output ($res.ExitCode -ne 0)
-        Refresh-Boxes -SelectName $b
-    }
-})
-$BtnNetBlock.Add_Click({
-    $b = Selected-Box; if (-not $b) { Set-Status "Select a box first." $true; return }
-    $res = Invoke-Sbx @("config", $b, "network", "block")
-    Set-Status $res.Output ($res.ExitCode -ne 0)
-    Refresh-Boxes -SelectName $b
-})
-$BtnNetAllow.Add_Click({
-    $b = Selected-Box; if (-not $b) { Set-Status "Select a box first." $true; return }
-    $res = Invoke-Sbx @("config", $b, "network", "allow")
-    Set-Status $res.Output ($res.ExitCode -ne 0)
-    Refresh-Boxes -SelectName $b
-})
-$BtnRemoveRule.Add_Click({
+$MenuRename.Add_Click({ Rename-SelectedBox })
+$MenuDelete.Add_Click({ Delete-SelectedBox })
+$MenuToggleNet.Add_Click({
     $b = Selected-Box; if (-not $b) { return }
-    $sel = [string]$ListRules.SelectedItem
-    if (-not $sel) { Set-Status "Select a rule to remove." $true; return }
-    if ($sel -match '^\s*(\S+)\s*=\s*(.+)$') {
-        $kind = $Matches[1].Trim()
-        $val  = $Matches[2].Trim()
-        $res = if ($kind -eq "network") {
-            Invoke-Sbx @("config", $b, "network", "allow")
-        } else {
-            Invoke-Sbx @("config", $b, "remove", $kind, $val)
-        }
-        Set-Status $res.Output ($res.ExitCode -ne 0)
-        Update-BoxView
-    }
-})
-$BtnClearRules.Add_Click({
-    $b = Selected-Box; if (-not $b) { return }
-    $res = Invoke-Sbx @("config", $b, "clear")
-    Set-Status $res.Output ($res.ExitCode -ne 0)
+    $next = if ($script:CurrentNetwork -eq "blocked") { "allow" } else { "block" }
+    $res = Invoke-Sbx @("config", $b, "network", $next)
+    Set-Status "Network set to $next." ($res.ExitCode -ne 0)
     Update-BoxView
 })
+$MenuRules.Add_Click({ $b = Selected-Box; if ($b) { Show-RulesDialog $b } })
+$MenuPolicy.Add_Click({ $b = Selected-Box; if ($b) { Show-PolicyDialog $b } })
+$MenuLogs.Add_Click({
+    $b = Selected-Box; if (-not $b) { return }
+    $res = Invoke-Sbx @("logs", $b)
+    Show-TextDialog -Title "Logs - $b" -ContentText $res.Output
+})
+$MenuDoctor.Add_Click({
+    $res = Invoke-Sbx @("doctor")
+    Show-TextDialog -Title "Doctor" -ContentText $res.Output
+})
+$MenuRefresh.Add_Click({ Refresh-Boxes; Set-Status "Refreshed." })
 
-$BtnTestPolicy.Add_Click({
-    $b = Selected-Box; if (-not $b) { Set-Status "Select a box first." $true; return }
-    $path = $TxtPolicyPath.Text.Trim()
-    if (-not $path) { Set-Status "Enter a path to evaluate." $true; return }
-    $op = ([System.Windows.Controls.ComboBoxItem]$CmbPolicyOp.SelectedItem).Content.ToString()
-    $res = Invoke-Sbx @("policy", $b, $path, $op)
-    if ($res.ExitCode -ne 0) {
-        $LblPolicyBadge.Text = "ERROR"
-        $LblPolicyBadge.Foreground = $brushRed
-        $LblPolicyDetail.Text = $res.Output
-        Set-Status $res.Output $true
-        return
-    }
-    $out = $res.StdOut.Trim()
-    if ($out -eq "allow") {
-        $LblPolicyBadge.Text = "ALLOW"
-        $LblPolicyBadge.Foreground = $brushGreen
-        $LblPolicyDetail.Text = "Host path is permitted directly for '$op'."
-    } elseif ($out -eq "deny") {
-        $LblPolicyBadge.Text = "DENY"
-        $LblPolicyBadge.Foreground = $brushRed
-        $LblPolicyDetail.Text = "Access refused (ACCESS_DENIED) for '$op'."
+$SegChanges.Add_Checked({
+    $ListChanges.Visibility = "Visible"
+    $PanelBrowse.Visibility = "Collapsed"
+})
+$SegBrowse.Add_Checked({
+    $ListChanges.Visibility = "Collapsed"
+    $PanelBrowse.Visibility = "Visible"
+    Update-BrowseView
+})
+
+$ListChanges.Add_MouseDoubleClick({ Reveal-Change })
+$CtxRevealChange.Add_Click({ Reveal-Change })
+$CtxRecoverChange.Add_Click({
+    $item = $ListChanges.SelectedItem
+    if ($item -and $item.Tag -and $item.Tag.Kind -ne "deleted") { Recover-Path $item.Tag.Real }
+})
+
+$BtnBrowseUp.Add_Click({
+    $parent = Split-Path -Parent $script:CurrentBrowsePath
+    if ($parent) { Update-BrowseView $parent }
+})
+$TxtBrowsePath.Add_KeyDown({
+    if ($_.Key -eq "Return") { Update-BrowseView $TxtBrowsePath.Text }
+})
+$BtnBrowsePick.Add_Click({
+    $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+    $fb.SelectedPath = $script:CurrentBrowsePath
+    if ($fb.ShowDialog() -eq "OK") { Update-BrowseView $fb.SelectedPath }
+})
+$ListBrowse.Add_MouseDoubleClick({ Open-BrowseSelection })
+$CtxBrowseOpen.Add_Click({ Open-BrowseSelection })
+$CtxBrowseReveal.Add_Click({
+    $item = $ListBrowse.SelectedItem
+    if (-not $item -or -not $item.Tag) { return }
+    $e = $item.Tag
+    $target = if ($e.Shadow -and (Test-Path $e.Shadow)) { $e.Shadow } else { $e.Full }
+    if (Test-Path $target) { Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$target`"" }
+})
+$CtxBrowseRecover.Add_Click({
+    $item = $ListBrowse.SelectedItem
+    if ($item -and $item.Tag -and $item.Tag.State -ne "host" -and -not $item.Tag.IsDir) {
+        Recover-Path $item.Tag.Full
     } else {
-        $LblPolicyBadge.Text = "REDIRECT"
-        $LblPolicyBadge.Foreground = $brushBlue
-        $LblPolicyDetail.Text = $out -replace '^redirect\s+', ''
+        Set-Status "Only box files can be recovered." $true
     }
-    Set-Status "Evaluated '$op' on '$path'."
 })
 
 Refresh-Boxes
