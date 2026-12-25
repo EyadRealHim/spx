@@ -1687,7 +1687,8 @@ fn cli_doctor_reports_protections_and_paths() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "doctor failed: {text}{}", String::from_utf8_lossy(&out.stderr));
     assert!(text.contains("boxes:"), "missing boxes line:\n{text}");
-    assert!(text.contains("hook dll:"), "missing hook dll line:\n{text}");
+    assert!(text.contains("hook dll (x64):"), "missing hook dll (x64) line:\n{text}");
+    assert!(text.contains("hook dll (x86):"), "missing hook dll (x86) line:\n{text}");
     assert!(text.contains("protections:"), "missing protections line:\n{text}");
     assert!(text.contains("svcctl") && text.contains("spoolss"), "missing blocked pipe names:\n{text}");
     let _ = fs::remove_dir_all(&base);
