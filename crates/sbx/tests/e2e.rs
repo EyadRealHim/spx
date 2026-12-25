@@ -6,6 +6,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn unique_temp_dir(prefix: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
 const TEST: &str = "boxed_programs_do_not_change_the_real_disk";
 
 /// Real files that exist before the boxed program starts.
@@ -209,7 +219,7 @@ fn boxed_programs_do_not_change_the_real_disk() {
         return probe(Path::new(&dir));
     }
 
-    let base = std::env::temp_dir().join(format!("sbx-e2e-{}", std::process::id()));
+    let base = unique_temp_dir("sbx-e2e");
     let (host, home) = (base.join("host"), base.join("boxes"));
     for (name, content) in FIXTURES {
         let path = host.join(name);
@@ -295,7 +305,7 @@ fn refuses_a_browser_that_is_already_running() {
     if std::env::var_os("SBX_E2E_SLEEP").is_some() {
         return std::thread::sleep(std::time::Duration::from_secs(30));
     }
-    let base = std::env::temp_dir().join(format!("sbx-e2e-handoff-{}", std::process::id()));
+    let base = unique_temp_dir("sbx-e2e-handoff");
     fs::create_dir_all(&base).unwrap();
     let me = std::env::current_exe().unwrap();
     let fake = base.join("firefox.exe");
@@ -518,7 +528,7 @@ fn stress_multi_process_and_concurrency() {
         return;
     }
 
-    let base = std::env::temp_dir().join(format!("sbx-stress-{}", std::process::id()));
+    let base = unique_temp_dir("sbx-stress");
     let (host, home) = (base.join("host"), base.join("boxes"));
     fs::create_dir_all(&host).unwrap();
     for tid in 0..4 {
@@ -611,7 +621,7 @@ fn blocks_escape_attempts_and_box_tampering() {
         return;
     }
 
-    let base = std::env::temp_dir().join(format!("sbx-escape-{}", std::process::id()));
+    let base = unique_temp_dir("sbx-escape");
     let (host, home) = (base.join("host"), base.join("boxes"));
     fs::create_dir_all(&host).unwrap();
     fs::write(host.join("anchor.txt"), "keep_line\nother_line\n").unwrap();
