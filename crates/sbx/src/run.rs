@@ -27,7 +27,10 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_INFORMATION, STARTUPINFOW,
 };
 
-const DLL: &str = "sbx_hook.dll";
+use sbx_core::pe::{self, Arch};
+
+const DLL_64: &str = pe::HOOK_DLL_64;
+const DLL_32: &str = pe::HOOK_DLL_32;
 
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
@@ -60,11 +63,28 @@ fn last_error(what: &str) -> String {
     format!("{what} failed: {}", std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32))
 }
 
-/// Put a copy of the DLL in the box. The DLL finds its box from where it is.
-fn install_dll(root: &Path) -> Result<Vec<u16>, String> {
-    let source = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(DLL);
+/// Copy one hook DLL into the box and return its canonical NUL-terminated path.
+fn install_one_dll(root: &Path, name: &str, expected: Arch, required: bool) -> Result<Option<Vec<u16>>, String> {
+    let source = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(name);
+    if !source.exists() {
+        return if required {
+            Err(format!("cannot find {}", source.display()))
+        } else {
+            Ok(None)
+        };
+    }
     let bytes = std::fs::read(&source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
-    let dest = root.join(DLL);
+    if let Some(actual) = pe::parse_pe_arch(&bytes) {
+        if actual != expected {
+            return Err(format!(
+                "{} has wrong architecture (expected {}, found {})",
+                source.display(),
+                expected.as_str(),
+                actual.as_str()
+            ));
+        }
+    }
+    let dest = root.join(name);
     // A running box has the DLL locked; that is fine if it is the same build.
     if std::fs::read(&dest).ok().as_ref() != Some(&bytes) {
         std::fs::write(&dest, bytes)
@@ -77,7 +97,15 @@ fn install_dll(root: &Path) -> Result<Vec<u16>, String> {
     if full.as_bytes().get(1) != Some(&b':') {
         return Err("boxes must be on a local drive".into());
     }
-    Ok(wide(OsStr::new(full)))
+    Ok(Some(wide(OsStr::new(full))))
+}
+
+/// Put copies of the hook DLLs in the box (`sbx_hook.dll` required for x64,
+/// `sbx_hook32.dll` optional for 32-bit WoW64 processes).
+fn install_dlls(root: &Path) -> Result<(Option<Vec<u16>>, Option<Vec<u16>>), String> {
+    let dll_64 = install_one_dll(root, DLL_64, Arch::X64, true)?;
+    let dll_32 = install_one_dll(root, DLL_32, Arch::X86, false)?;
+    Ok((dll_64, dll_32))
 }
 
 /// A job that kills everything in the box when `sbx` goes away.
@@ -269,7 +297,7 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
         }
         _ => {}
     }
-    let dll = install_dll(root)?;
+    let (dll_64, dll_32) = install_dlls(root)?;
     let mut line = String::new();
     quote(program, &mut line);
     for arg in &args {
@@ -366,15 +394,15 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
             // (sbx.conf, \Device\Afd, privileged named pipes) are active alongside
             // the kernel-enforced Low-IL write boundary.
             if lowered_after_spawn {
-                sbx_core::inject::inject(process.hProcess, &dll)
+                sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref())
                     .map_err(str::to_string)
                     .and_then(|()| lower_process_to_low_il(process.hProcess))
             } else {
-                let _ = sbx_core::inject::inject(process.hProcess, &dll);
+                let _ = sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref());
                 Ok(())
             }
         } else {
-            sbx_core::inject::inject(process.hProcess, &dll).map_err(str::to_string)
+            sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref()).map_err(str::to_string)
         };
         if let Err(e) = contained {
             TerminateProcess(process.hProcess, 1);

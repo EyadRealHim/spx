@@ -92,7 +92,9 @@ unsafe extern "system" fn create_process(
             Ok(())
         } else {
             log("injecting", command);
-            sbx_core::inject::inject((*info).hProcess, &state().dll).inspect(|()| log("injected", command))
+            let st = state();
+            sbx_core::inject::inject_pair((*info).hProcess, st.dll_64.as_deref(), st.dll_32.as_deref())
+                .inspect(|()| log("injected", command))
         }
     };
     if let Err(e) = injected {

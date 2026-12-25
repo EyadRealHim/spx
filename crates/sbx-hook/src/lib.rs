@@ -13,6 +13,7 @@ mod registry;
 mod security;
 
 use sbx_core::config::{BoxConfig, CONFIG_FILE};
+use sbx_core::pe::{self, Arch};
 use sbx_core::BoxLayout;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStringExt;
@@ -26,8 +27,10 @@ use windows_sys::Win32::System::Threading::{TlsAlloc, TlsGetValue, TlsSetValue, 
 pub(crate) struct State {
     pub layout: BoxLayout,
     pub config: BoxConfig,
-    /// NUL-terminated path of this DLL, for injecting into child processes.
-    pub dll: Vec<u16>,
+    /// NUL-terminated path of the 64-bit hook DLL, if available in the box.
+    pub dll_64: Option<Vec<u16>>,
+    /// NUL-terminated path of the 32-bit hook DLL, if available in the box.
+    pub dll_32: Option<Vec<u16>>,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -78,10 +81,24 @@ unsafe fn attach(module: HINSTANCE) -> Result<(), String> {
     let path = std::ffi::OsString::from_wide(&buf[..len]).into_string().map_err(|_| "bad module path")?;
     let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
     let (root, _) = path.rsplit_once('\\').ok_or("bad module path")?;
-    let dll = path.encode_utf16().chain([0]).collect();
+    let current_dll: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let other_arch = match Arch::current() {
+        Arch::X64 => Arch::X86,
+        Arch::X86 => Arch::X64,
+    };
+    let other_path = pe::hook_dll_for_root(root, other_arch);
+    let other_dll = std::path::Path::new(&other_path)
+        .is_file()
+        .then(|| other_path.encode_utf16().chain([0]).collect());
+    let (dll_64, dll_32) = match Arch::current() {
+        Arch::X64 => (Some(current_dll), other_dll),
+        Arch::X86 => (other_dll, Some(current_dll)),
+    };
     let cfg_path = format!(r"{root}\{CONFIG_FILE}");
     let config = std::fs::read_to_string(&cfg_path).map(|s| BoxConfig::parse(&s)).unwrap_or_default();
-    STATE.set(State { layout: BoxLayout::new(root), config, dll }).map_err(|_| "attached twice")?;
+    STATE
+        .set(State { layout: BoxLayout::new(root), config, dll_64, dll_32 })
+        .map_err(|_| "attached twice")?;
 
     let index = TlsAlloc();
     if index == TLS_OUT_OF_INDEXES {

@@ -244,14 +244,32 @@ pub fn doctor() -> Result<(), String> {
         0
     };
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
-    let dll_status = match exe_dir.map(|d| d.join("sbx_hook.dll")) {
-        Some(p) if p.exists() => format!("found ({})", p.display()),
-        Some(p) => format!("missing ({})", p.display()),
-        None => "unknown".to_string(),
+    let check_dll = |name: &str, expected: sbx_core::pe::Arch| -> String {
+        match exe_dir.as_ref().map(|d| d.join(name)) {
+            Some(p) if p.exists() => {
+                let arch_note = fs::read(&p)
+                    .ok()
+                    .and_then(|b| sbx_core::pe::parse_pe_arch(&b))
+                    .map(|a| {
+                        if a == expected {
+                            format!("{}, ok", a.as_str())
+                        } else {
+                            format!("WRONG ARCH: {}, expected {}", a.as_str(), expected.as_str())
+                        }
+                    })
+                    .unwrap_or_else(|| "unrecognized PE".to_string());
+                format!("found ({}, {arch_note})", p.display())
+            }
+            Some(p) => format!("missing ({})", p.display()),
+            None => "unknown".to_string(),
+        }
     };
+    let dll64_status = check_dll(sbx_core::pe::HOOK_DLL_64, sbx_core::pe::Arch::X64);
+    let dll32_status = check_dll(sbx_core::pe::HOOK_DLL_32, sbx_core::pe::Arch::X86);
     println!("boxes dir: {} ({})", dir.display(), if exists { "exists" } else { "not created yet" });
     println!("boxes: {count}");
-    println!("hook dll: {dll_status}");
+    println!("hook dll (x64): {dll64_status}");
+    println!("hook dll (x86): {dll32_status}");
     println!(
         "protections: NtOpenProcess, NtOpenThread, NtDuplicateObject, low-il, network=block, {} ipc pipes",
         sbx_core::security::BLOCKED_IPC_PIPES.len()

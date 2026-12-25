@@ -109,7 +109,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
   - [ ] An installer: not tried.
 - [x] P2.3 Start programs that exist only inside the box (verified in `e2e.rs`)
 - [x] P2.4 Normalize short (8.3) names (shadow-first `FindFirstFileW` expansion passing on real Windows)
-- [ ] P2.5 32-bit programs (second hook DLL)
+- [ ] P2.5 32-bit programs (second hook DLL) — code & tests added (`sbx-core::pe`, cross-bitness `inject_pair`, `sbx_hook32.dll` install/doctor checks, `tests/wow64.rs`); pending Windows build/run verification with `i686` target
 - [x] P2.6 Virtualize the registry instead of blocking writes (CoW read-through, ancestor-aware key whiteouts, `NtOpenKeyEx`, cleanup on `sbx delete`; verified on Windows)
 - [x] P2.7 Drop cached folder listings when a handle is closed by `DuplicateHandle` (verified in `e2e.rs`)
 

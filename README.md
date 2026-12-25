@@ -19,6 +19,14 @@ cargo test --release --workspace -- --nocapture
 
 Keep `sbx.exe` and `sbx_hook.dll` (both in `target\release`) in the same folder.
 
+To also isolate 32-bit (WoW64) programs, build the 32-bit hook DLL and place it next to `sbx.exe` as `sbx_hook32.dll`:
+
+```powershell
+rustup target add i686-pc-windows-msvc
+cargo build --release -p sbx-hook --target i686-pc-windows-msvc
+Copy-Item target\i686-pc-windows-msvc\release\sbx_hook.dll target\release\sbx_hook32.dll
+```
+
 ## Commands
 
 ```powershell
@@ -54,7 +62,7 @@ Boxes are kept in `%LOCALAPPDATA%\sbx\boxes` (override with `SBX_HOME`).
 
 ## Remaining limitations
 
-- 64-bit programs only (`P2.5` 32-bit hook DLL not built yet)
+- 32-bit (WoW64) support (`P2.5`) requires building `sbx_hook32.dll` alongside `sbx_hook.dll` and verifying on real Windows
 - No kernel minifilter driver yet (`P3.4`), so direct syscalls can bypass user-mode hooks
 - Full COM / out-of-process broker isolation requires kernel/broker support
 - GUI is a minimal WinForms wrapper (`scripts\sbx-gui.ps1` / `sbx gui`)
