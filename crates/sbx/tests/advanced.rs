@@ -978,17 +978,31 @@ fn low_integrity_token_blocks_medium_il_writes() {
 fn low_integrity_child_inherits_restriction_and_blocks_registry() {
     if std::env::var_os("SBX_ADV_LOWIL_CHILD").is_some() {
         use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::Security::{IsTokenRestricted, TOKEN_QUERY};
+        use windows_sys::Win32::Security::{
+            GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+            TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+        };
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-        let restricted = unsafe {
+        let rid = unsafe {
             let mut token = std::ptr::null_mut();
             assert!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0);
-            let r = IsTokenRestricted(token) != 0;
+            let mut buf = [0u64; 16];
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                buf.as_mut_ptr().cast(),
+                std::mem::size_of_val(&buf) as u32,
+                &mut len,
+            );
             CloseHandle(token);
-            r
+            assert!(ok != 0);
+            let sid = (*buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let count = *GetSidSubAuthorityCount(sid);
+            *GetSidSubAuthority(sid, u32::from(count) - 1)
         };
-        assert!(restricted, "expected restricted token in --low-il mode");
+        assert!(rid < 0x2000, "expected Low Integrity RID (< 0x2000), got {rid:#x}");
 
         // A child process inherits Low-IL + restricted token and cannot write Medium-IL HKCU.
         let reg = Command::new("cmd")

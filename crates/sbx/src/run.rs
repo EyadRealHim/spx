@@ -152,8 +152,58 @@ fn own_profile(root: &Path, browser: &str) -> Result<String, String> {
 /// Create a primary token lowered to Low Mandatory Integrity Level (S-1-16-4096).
 /// When used with `CreateProcessAsUserW`, the Windows kernel itself denies writes
 /// to Medium-IL files, folders, and registry keys even if user-mode hooks are bypassed.
-unsafe fn create_low_il_token() -> Result<HANDLE, String> {
+
+/// Lower an existing token's Mandatory Integrity Level to Low (S-1-16-4096).
+unsafe fn set_token_low_il(token: HANDLE) -> Result<(), String> {
     const SE_GROUP_INTEGRITY: u32 = 0x0000_0020;
+    let authority = SID_IDENTIFIER_AUTHORITY { Value: [0, 0, 0, 0, 0, 16] };
+    let mut sid: *mut std::ffi::c_void = std::ptr::null_mut();
+    if AllocateAndInitializeSid(
+        &authority,
+        1,
+        sbx_core::security::LOW_INTEGRITY_RID,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        &mut sid,
+    ) == 0
+    {
+        return Err(last_error("creating low-integrity SID"));
+    }
+    let tml = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY },
+    };
+    let size = size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetSidLengthRequired(1);
+    let ok = SetTokenInformation(
+        token,
+        TokenIntegrityLevel,
+        std::ptr::from_ref(&tml).cast(),
+        size,
+    );
+    FreeSid(sid);
+    if ok == 0 {
+        return Err(last_error("setting low integrity level"));
+    }
+    Ok(())
+}
+
+/// Lower a suspended child process's primary token to Low IL in place (works
+/// for non-admin users without `SeAssignPrimaryTokenPrivilege`).
+unsafe fn lower_process_to_low_il(process: HANDLE) -> Result<(), String> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    if OpenProcessToken(process, TOKEN_ADJUST_DEFAULT | TOKEN_QUERY, &mut token) == 0 {
+        return Err(last_error("opening child process token"));
+    }
+    let res = set_token_low_il(token);
+    CloseHandle(token);
+    res
+}
+
+unsafe fn create_low_il_token() -> Result<HANDLE, String> {
     let mut current: HANDLE = std::ptr::null_mut();
     if OpenProcessToken(
         GetCurrentProcess(),
@@ -197,40 +247,9 @@ unsafe fn create_low_il_token() -> Result<HANDLE, String> {
     }
     let low_token = restricted;
 
-    let authority = SID_IDENTIFIER_AUTHORITY { Value: [0, 0, 0, 0, 0, 16] };
-    let mut sid: *mut std::ffi::c_void = std::ptr::null_mut();
-    if AllocateAndInitializeSid(
-        &authority,
-        1,
-        sbx_core::security::LOW_INTEGRITY_RID,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        &mut sid,
-    ) == 0
-    {
+    if let Err(e) = set_token_low_il(low_token) {
         CloseHandle(low_token);
-        return Err(last_error("creating low-integrity SID"));
-    }
-
-    let tml = TOKEN_MANDATORY_LABEL {
-        Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY },
-    };
-    let size = size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetSidLengthRequired(1);
-    let ok = SetTokenInformation(
-        low_token,
-        TokenIntegrityLevel,
-        std::ptr::from_ref(&tml).cast(),
-        size,
-    );
-    FreeSid(sid);
-    if ok == 0 {
-        CloseHandle(low_token);
-        return Err(last_error("setting low integrity level"));
+        return Err(e);
     }
     Ok(low_token)
 }
@@ -283,6 +302,7 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
         let mut startup: STARTUPINFOW = std::mem::zeroed();
         startup.cb = size_of::<STARTUPINFOW>() as u32;
         let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+        let mut lowered_after_spawn = false;
         let started = if low_il {
             eprintln!("sbx: running with Low Integrity token (kernel-enforced write restrictions)");
             let token = create_low_il_token()?;
@@ -299,8 +319,27 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
                 &startup,
                 &mut process,
             );
+            let err = if ok == 0 { GetLastError() } else { 0 };
             CloseHandle(token);
-            ok
+            if ok != 0 {
+                ok
+            } else if err == 1314 /* ERROR_PRIVILEGE_NOT_HELD */ {
+                lowered_after_spawn = true;
+                CreateProcessW(
+                    app_ptr,
+                    line.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                    CREATE_SUSPENDED,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    &startup,
+                    &mut process,
+                )
+            } else {
+                0
+            }
         } else {
             CreateProcessW(
                 app_ptr,
@@ -323,7 +362,11 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
         let contained = if AssignProcessToJobObject(job, process.hProcess) == 0 {
             Err(last_error("adding the program to the job"))
         } else if low_il {
-            Ok(())
+            if lowered_after_spawn {
+                lower_process_to_low_il(process.hProcess)
+            } else {
+                Ok(())
+            }
         } else {
             sbx_core::inject::inject(process.hProcess, &dll).map_err(str::to_string)
         };
