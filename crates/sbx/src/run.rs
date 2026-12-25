@@ -1,0 +1,238 @@
+//! Start a program suspended, contain it in a job, inject the hook DLL.
+
+use sbx_core::Handoff;
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+use windows_sys::Win32::System::Threading::{
+    CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess, WaitForSingleObject,
+    CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+};
+
+const DLL: &str = "sbx_hook.dll";
+
+fn wide(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain([0]).collect()
+}
+
+/// Quote one argument the way the C runtime expects to parse it.
+fn quote(arg: &str, out: &mut String) {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        out.push_str(arg);
+        return;
+    }
+    out.push('"');
+    let mut slashes = 0;
+    for c in arg.chars() {
+        if c == '\\' {
+            slashes += 1;
+            continue;
+        }
+        // Backslashes are only special in front of a quote.
+        let n = if c == '"' { slashes * 2 + 1 } else { slashes };
+        out.extend(std::iter::repeat_n('\\', n));
+        slashes = 0;
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+}
+
+fn last_error(what: &str) -> String {
+    format!("{what} failed: {}", std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32))
+}
+
+/// Put a copy of the DLL in the box. The DLL finds its box from where it is.
+fn install_dll(root: &Path) -> Result<Vec<u16>, String> {
+    let source = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(DLL);
+    let bytes = std::fs::read(&source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
+    let dest = root.join(DLL);
+    // A running box has the DLL locked; that is fine if it is the same build.
+    if std::fs::read(&dest).ok().as_ref() != Some(&bytes) {
+        std::fs::write(&dest, bytes)
+            .map_err(|e| format!("cannot update {} (box running?): {e}", dest.display()))?;
+    }
+    // The long, canonical form is what the DLL compares paths against.
+    let full = std::fs::canonicalize(&dest).map_err(|e| e.to_string())?;
+    let full = full.to_string_lossy();
+    let full = full.strip_prefix(r"\\?\").unwrap_or(&full);
+    if full.as_bytes().get(1) != Some(&b':') {
+        return Err("boxes must be on a local drive".into());
+    }
+    Ok(wide(OsStr::new(full)))
+}
+
+/// A job that kills everything in the box when `sbx` goes away.
+unsafe fn create_job() -> Result<HANDLE, String> {
+    let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+    if job.is_null() {
+        return Err(last_error("creating the job"));
+    }
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if SetInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        std::ptr::from_ref(&limits).cast(),
+        size_of_val(&limits) as u32,
+    ) == 0
+    {
+        return Err(last_error("setting job limits"));
+    }
+    // Do not set JobObjectBasicUIRestrictions here: on Windows it causes
+    // CreateProcessInternalW to fail with ERROR_NOT_SUPPORTED (50) for
+    // Chromium's sandboxed renderer and StorageService child processes.
+    Ok(job)
+}
+
+unsafe fn active_processes(job: HANDLE) -> u32 {
+    let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+    let ok = QueryInformationJobObject(
+        job,
+        JobObjectBasicAccountingInformation,
+        std::ptr::from_mut(&mut info).cast(),
+        size_of_val(&info) as u32,
+        std::ptr::null_mut(),
+    );
+    if ok == 0 {
+        0
+    } else {
+        info.ActiveProcesses
+    }
+}
+
+/// Is any process with this (lower case) file name running?
+fn is_running(name: &str) -> Result<bool, String> {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(last_error("listing processes"));
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        let mut found = false;
+        while more != 0 && !found {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            found = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase() == name;
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+        Ok(found)
+    }
+}
+
+/// A profile folder per box and browser. It is never created on the real disk,
+/// so no browser outside the box can be using it.
+fn own_profile(root: &Path, browser: &str) -> Result<String, String> {
+    let local = std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA is not set")?;
+    let name = root.file_name().ok_or("bad box path")?.to_string_lossy();
+    Ok(format!(r"--user-data-dir={local}\sbx\profiles\{name}\{browser}"))
+}
+
+pub fn run(root: &Path, program: &str, args: &[&str]) -> Result<u32, String> {
+    let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    match sbx_core::handoff(program, &args.iter().map(String::as_str).collect::<Vec<_>>()) {
+        Some(Handoff::OwnProfile(name)) => {
+            args.insert(0, own_profile(root, &name)?);
+            eprintln!("sbx: {name} uses a separate profile kept in this box");
+        }
+        Some(Handoff::MustNotRun(name)) if is_running(&name)? => {
+            return Err(format!(
+                "not started: {name} is already running, and a new launch would open in that copy, \
+                 outside the box.\nClose every {name} and try again."
+            ));
+        }
+        _ => {}
+    }
+    let dll = install_dll(root)?;
+    let mut line = String::new();
+    quote(program, &mut line);
+    for arg in &args {
+        line.push(' ');
+        quote(arg, &mut line);
+    }
+    let mut line = wide(OsStr::new(&line));
+    let app = {
+        let layout = sbx_core::BoxLayout::new(&root.to_string_lossy());
+        let cwd = std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned());
+        sbx_core::resolve_in_box(&layout, program, cwd.as_deref()).and_then(|v| {
+            let shadow = layout.shadow(&v);
+            if Path::new(&shadow).is_file() {
+                Some(wide(OsStr::new(&shadow)))
+            } else if !program.to_ascii_lowercase().ends_with(".exe") {
+                let with_exe = format!("{shadow}.exe");
+                Path::new(&with_exe).is_file().then(|| wide(OsStr::new(&with_exe)))
+            } else {
+                None
+            }
+        })
+    };
+    let app_ptr = app.as_ref().map_or(std::ptr::null(), |b| b.as_ptr());
+    // The hook DLL records what it did with each child process here.
+    let log = root.join("sbx.log");
+    let _ = std::fs::remove_file(&log);
+
+    unsafe {
+        let job = create_job()?;
+        let mut startup: STARTUPINFOW = std::mem::zeroed();
+        startup.cb = size_of::<STARTUPINFOW>() as u32;
+        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+        if CreateProcessW(
+            app_ptr,
+            line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+            CREATE_SUSPENDED,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut process,
+        ) == 0
+        {
+            return Err(last_error(&format!("starting '{program}'")));
+        }
+
+        // If anything goes wrong the program must not run unboxed.
+        let contained = if AssignProcessToJobObject(job, process.hProcess) == 0 {
+            Err(last_error("adding the program to the job"))
+        } else {
+            sbx_core::inject::inject(process.hProcess, &dll).map_err(str::to_string)
+        };
+        if let Err(e) = contained {
+            TerminateProcess(process.hProcess, 1);
+            return Err(e);
+        }
+        ResumeThread(process.hThread);
+        WaitForSingleObject(process.hProcess, INFINITE);
+        let mut code = 1;
+        GetExitCodeProcess(process.hProcess, &mut code);
+        // Children may outlive the first program.
+        while active_processes(job) > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        CloseHandle(job);
+        if let Ok(children) = std::fs::read_to_string(&log) {
+            for line in children.lines().filter(|l| l.starts_with("sbx: blocked")) {
+                eprintln!("{line}");
+            }
+        }
+        if code != 0 {
+            eprintln!("sbx: the program exited with code {code:#x}");
+        }
+        Ok(code)
+    }
+}

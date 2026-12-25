@@ -1,0 +1,10 @@
+[package]
+name = "sbx"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sbx-core = { path = "../sbx-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

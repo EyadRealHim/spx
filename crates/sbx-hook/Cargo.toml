@@ -1,0 +1,13 @@
+[package]
+name = "sbx-hook"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "sbx_hook"
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+sbx-core = { path = "../sbx-core" }
+windows-sys.workspace = true
+minhook = "0.9"

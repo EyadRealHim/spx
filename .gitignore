@@ -1,0 +1,9 @@
+target/
+dist/
+
+
+# Optional: rustfmt backups, MSVC debug symbols, ICE dumps, mutants
+**/*.rs.bk
+*.pdb
+rustc-ice-*.txt
+**/mutants.out*/

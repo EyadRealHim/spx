@@ -1,0 +1,152 @@
+//! Box folders on disk.
+
+use sbx_core::{classify, BoxLayout, NtTarget, VPath, WHITEOUT_SUFFIX};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn home() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("SBX_HOME") {
+        return Ok(dir.into());
+    }
+    let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set (set SBX_HOME)")?;
+    Ok(Path::new(&local).join("sbx").join("boxes"))
+}
+
+fn path_of(name: &str) -> Result<PathBuf, String> {
+    let valid = !name.is_empty()
+        && name.len() <= 40
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+        return Err("box names use letters, digits, '-' and '_' (40 at most)".into());
+    }
+    Ok(home()?.join(name))
+}
+
+fn existing(name: &str) -> Result<PathBuf, String> {
+    let path = path_of(name)?;
+    if path.is_dir() {
+        Ok(path)
+    } else {
+        Err(format!("there is no box called '{name}'"))
+    }
+}
+
+fn fail(what: &str, path: &Path) -> impl FnOnce(std::io::Error) -> String {
+    let message = format!("{what} {}", path.display());
+    move |e| format!("{message}: {e}")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn create(name: &str) -> Result<PathBuf, String> {
+    let path = path_of(name)?;
+    fs::create_dir_all(path.join("drive")).map_err(fail("cannot create", &path))?;
+    Ok(path)
+}
+
+pub fn list() -> Result<(), String> {
+    let home = home()?;
+    let Ok(entries) = fs::read_dir(&home) else { return Ok(()) };
+    for entry in entries.flatten().filter(|e| e.path().is_dir()) {
+        println!("{}", entry.file_name().to_string_lossy());
+    }
+    Ok(())
+}
+
+pub fn delete(name: &str) -> Result<(), String> {
+    let path = existing(name)?;
+    // Does not follow links out of the box.
+    fs::remove_dir_all(&path).map_err(fail("cannot delete (is it still running?)", &path))
+}
+
+/// Visit everything below `dir` as `(path on the real disk, path in the box)`.
+fn walk(dir: &Path, real: &str, visit: &mut dyn FnMut(&str, &Path, bool) -> bool) -> Result<(), String> {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(fail("cannot read", dir))?
+        .collect::<Result<_, _>>()
+        .map_err(fail("cannot read", dir))?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let real = if real.ends_with('\\') { format!("{real}{name}") } else { format!("{real}\\{name}") };
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if visit(&real, &entry.path(), is_dir) && is_dir {
+            walk(&entry.path(), &real, visit)?;
+        }
+    }
+    Ok(())
+}
+
+fn walk_area(
+    root: &Path,
+    area: &str,
+    visit: &mut dyn FnMut(&str, &Path, bool) -> bool,
+) -> Result<(), String> {
+    let Ok(drives) = fs::read_dir(root.join(area)) else { return Ok(()) };
+    for drive in drives.flatten() {
+        let letter = drive.file_name().to_string_lossy().into_owned();
+        walk(&drive.path(), &format!("{letter}:\\"), visit)?;
+    }
+    Ok(())
+}
+
+/// Changes as `(kind, real path)`.
+fn changes(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
+    let mut out = Vec::new();
+    walk_area(root, "drive", &mut |real, boxed, is_dir| {
+        let original = Path::new(real);
+        if !original.exists() {
+            out.push(("new", if is_dir { format!("{real}\\") } else { real.to_string() }));
+        } else if !is_dir && fs::read(original).ok() != fs::read(boxed).ok() {
+            out.push(("modified", real.to_string()));
+        }
+        true
+    })?;
+    walk_area(root, "deleted", &mut |real, _, is_dir| {
+        if is_dir {
+            return true;
+        }
+        let Some(real) = real.strip_suffix(WHITEOUT_SUFFIX) else { return false };
+        // If the box has a new file there, it is listed above already.
+        let NtTarget::Drive(v) = classify(&format!(r"\??\{real}")) else { return false };
+        let shadow = BoxLayout::new(&root.to_string_lossy()).shadow(&v);
+        if Path::new(real).exists() && !Path::new(&shadow).exists() {
+            out.push(("deleted", real.to_string()));
+        }
+        false
+    })?;
+    Ok(out)
+}
+
+pub fn files(name: &str) -> Result<(), String> {
+    let changes = changes(&existing(name)?)?;
+    if changes.is_empty() {
+        println!("no file changes");
+    }
+    for (kind, path) in changes {
+        println!("{kind:<9}{path}");
+    }
+    Ok(())
+}
+
+pub fn recover(name: &str, file: &str, dest: Option<&str>, force: bool) -> Result<(), String> {
+    let root = existing(name)?;
+    let absolute = std::path::absolute(file).map_err(|e| e.to_string())?;
+    let absolute = absolute.to_string_lossy();
+    let NtTarget::Drive(VPath { drive, rest, .. }) = classify(&format!(r"\??\{absolute}")) else {
+        return Err(format!("not a file path on a drive: {file}"));
+    };
+    let source = PathBuf::from(BoxLayout::new(&root.to_string_lossy()).shadow(&VPath::new(drive, &rest)));
+    if !source.is_file() {
+        return Err(format!("the box has no file {absolute}"));
+    }
+    let dest = PathBuf::from(dest.unwrap_or(&absolute));
+    if dest.exists() && !force {
+        return Err(format!("{} already exists (add --force to overwrite)", dest.display()));
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(fail("cannot create", parent))?;
+    }
+    fs::copy(&source, &dest).map_err(fail("cannot write", &dest))?;
+    println!("recovered to {}", dest.display());
+    Ok(())
+}
