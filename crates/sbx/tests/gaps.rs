@@ -418,3 +418,25 @@ fn list_status_and_files_stay_consistent_after_delete() {
     let _ = run_sbx(&home, &["delete", "two"]);
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn gui_xaml_and_script_parse_cleanly() {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\scripts\sbx-gui.ps1");
+    assert!(script.exists(), "missing scripts/sbx-gui.ps1");
+    let ps = format!(
+        "$errors = $null; $tokens = $null; \
+         [void][System.Management.Automation.Language.Parser]::ParseFile('{s}', [ref]$tokens, [ref]$errors); \
+         if ($errors.Count -gt 0) {{ $errors | ForEach-Object {{ Write-Error $_.ToString() }}; exit 1 }}; \
+         $text = Get-Content -Raw -Path '{s}'; \
+         if ($text -notmatch \"(?s)\\[xml\\]\\$xaml = @'\\r?\\n(.*?)\\r?\\n'@\") {{ Write-Error 'XAML block missing'; exit 2 }}; \
+         [void][xml]$Matches[1]",
+        s = script.to_string_lossy().replace('\'', "''")
+    );
+    let out = Command::new("powershell").args(["-NoProfile", "-Command", &ps]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "GUI script/XAML check failed:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
