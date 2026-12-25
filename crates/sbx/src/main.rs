@@ -24,6 +24,7 @@ sbx - run programs in a box (prototype: not a security boundary)
   sbx config <box> network block|allow  block or allow sockets/UNC access
   sbx config <box> remove <kind> <path> remove a single block/passthrough rule
   sbx config <box> clear                remove all per-box rules
+  sbx policy <box> <path> [op]          dry-run policy check (op: read|write|delete|setinfo)
   sbx logs <box>                        show sbx.log from a box
   sbx delete <box>                      throw a box away
 
@@ -50,6 +51,8 @@ fn command(args: Vec<String>) -> Result<ExitCode, String> {
         ["config", name] => boxes::config_show(name).map(|()| ExitCode::SUCCESS),
         ["config", name, "remove", kind, path] => boxes::config_remove(name, kind, path).map(|()| ExitCode::SUCCESS),
         ["config", name, "clear"] => boxes::config_clear(name).map(|()| ExitCode::SUCCESS),
+        ["policy", name, path] => boxes::policy(name, path, "read").map(|()| ExitCode::SUCCESS),
+        ["policy", name, path, op] => boxes::policy(name, path, op).map(|()| ExitCode::SUCCESS),
         ["logs", name] => boxes::logs(name).map(|()| ExitCode::SUCCESS),
         ["config", name, kind, path] => boxes::config_add(name, kind, path).map(|()| ExitCode::SUCCESS),
         ["delete", name] => boxes::delete(name).map(|()| ExitCode::SUCCESS),

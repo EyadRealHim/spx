@@ -210,6 +210,29 @@ impl PolicyResponse {
     }
 }
 
+/// Convert a user-supplied Win32 path (`C:\...`, `\\server\share\...`) or an
+/// already-prefixed NT path (`\??\...`, `\Device\...`) into NT object form.
+pub fn normalize_to_nt(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with(r"\??\")
+        || trimmed.starts_with(r"\Device\")
+        || trimmed.starts_with(r"\DosDevices\")
+        || trimmed.starts_with(r"\SystemRoot")
+    {
+        return trimmed.to_string();
+    }
+    if let Some(unc) = trimmed.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\??\UNC\{unc}");
+    }
+    if let Some(dos) = trimmed.strip_prefix(r"\\?\") {
+        return format!(r"\??\{dos}");
+    }
+    if let Some(unc) = trimmed.strip_prefix(r"\\") {
+        return format!(r"\??\UNC\{unc}");
+    }
+    format!(r"\??\{trimmed}")
+}
+
 /// Evaluate a kernel minifilter request against a box's layout and config.
 ///
 /// Enforces fail-closed semantics for raw volumes, path traversal, internal box
@@ -383,5 +406,15 @@ mod tests {
         let write = PolicyRequest { desired_access: 0x4000_0000, ..read.clone() };
         assert_eq!(evaluate_request(&layout, &cfg, &read), PolicyResponse::allow());
         assert_eq!(evaluate_request(&layout, &cfg, &write), PolicyResponse::deny());
+    }
+
+    #[test]
+    fn normalizes_win32_unc_and_nt_paths() {
+        assert_eq!(normalize_to_nt(r"C:\Temp\a.txt"), r"\??\C:\Temp\a.txt");
+        assert_eq!(normalize_to_nt(r"\\server\share\f.txt"), r"\??\UNC\server\share\f.txt");
+        assert_eq!(normalize_to_nt(r"\\?\UNC\server\share\f.txt"), r"\??\UNC\server\share\f.txt");
+        assert_eq!(normalize_to_nt(r"\\?\C:\Temp\a.txt"), r"\??\C:\Temp\a.txt");
+        assert_eq!(normalize_to_nt(r"\??\C:\already.txt"), r"\??\C:\already.txt");
+        assert_eq!(normalize_to_nt(r"\Device\HarddiskVolume2\x"), r"\Device\HarddiskVolume2\x");
     }
 }

@@ -352,3 +352,48 @@ pub fn gui() -> Result<(), String> {
 pub fn gui() -> Result<(), String> {
     Err("the desktop GUI is only available on Windows".into())
 }
+
+pub fn policy(name: &str, raw_path: &str, op_str: &str) -> Result<(), String> {
+    use sbx_core::broker::BrokerState;
+    use sbx_core::driver_proto::{normalize_to_nt, FilterAction, FilterOp, PolicyRequest, PolicyResponse};
+    use sbx_core::nt;
+
+    let (op, access, disp) = match op_str.to_ascii_lowercase().as_str() {
+        "read" => (FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN),
+        "write" => (FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN_IF),
+        "delete" => (FilterOp::Delete, 0x0001_0000, nt::FILE_OPEN),
+        "setinfo" => (FilterOp::SetInformation, 0, nt::FILE_OPEN),
+        other => return Err(format!("unknown policy op '{other}' (use read, write, delete, or setinfo)")),
+    };
+    let root = existing(name)?;
+    let cfg = fs::read_to_string(root.join(CONFIG_FILE))
+        .map(|s| BoxConfig::parse(&s))
+        .unwrap_or_default();
+    let mut broker = BrokerState::new();
+    broker.register_process(
+        1,
+        name.to_string(),
+        BoxLayout::new(&root.to_string_lossy()),
+        cfg,
+    );
+    let req = PolicyRequest {
+        op,
+        pid: 1,
+        desired_access: access,
+        disposition: disp,
+        options: 0,
+        path: normalize_to_nt(raw_path),
+    };
+    let raw = req.encode().map_err(str::to_string)?;
+    let reply_bytes = broker.handle_wire_message(&raw);
+    let reply = PolicyResponse::decode(&reply_bytes).map_err(str::to_string)?;
+    match reply.action {
+        FilterAction::Allow => println!("allow"),
+        FilterAction::Deny => println!("deny"),
+        FilterAction::Redirect => {
+            let target = reply.redirect_path.unwrap_or_default();
+            println!("redirect {target}");
+        }
+    }
+    Ok(())
+}
