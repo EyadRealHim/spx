@@ -309,10 +309,12 @@ fn multi_box_lifecycle_and_nonzero_exit_containment() {
     let target = host.join("from_crash.txt");
     let rec = base.join("rec.txt");
 
-    // Box A: run a command that writes a file and exits with non-zero code 42.
-    let script = format!("echo crashed-payload> \"{}\" & exit /b 42", target.display());
-    let (code, _, _) = run_sbx(&home, &["run", "res_a", r"C:\Windows\System32\cmd.exe", "/c", &script]);
-    assert_eq!(code, Some(42), "expected exit code 42 to propagate from boxed process");
+    // Box A: run a batch script that writes a file and exits with non-zero code 42
+    // (avoids `cmd.exe /c` backslash-escaped quote parsing quirks).
+    let bat = base.join("crash.cmd");
+    fs::write(&bat, format!("@echo off\r\necho crashed-payload> \"{}\"\r\nexit /b 42\r\n", target.display())).unwrap();
+    let (code, out, err) = run_sbx(&home, &["run", "res_a", r"C:\Windows\System32\cmd.exe", "/c", bat.to_str().unwrap()]);
+    assert_eq!(code, Some(42), "expected exit code 42 to propagate from boxed process: {out}{err}");
     assert!(!target.exists(), "crashing boxed process leaked file to host");
 
     // Box B: independent box with different rules.
@@ -341,5 +343,26 @@ fn multi_box_lifecycle_and_nonzero_exit_containment() {
     }
 
     let _ = run_sbx(&home, &["delete", "res_b"]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn recover_handles_missing_box_and_missing_file_cleanly() {
+    let base = unique_temp("sbx-res-rec");
+    let home = base.join("boxes");
+    fs::create_dir_all(&home).unwrap();
+    let dest = base.join("should_not_exist.txt");
+
+    let (code, _, err) = run_sbx(&home, &["recover", "nope", r"C:\Temp\a.txt", dest.to_str().unwrap()]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("no box called"), "unexpected error: {err}");
+    assert!(!dest.exists());
+
+    assert_eq!(run_sbx(&home, &["config", "empty", "block", r"C:\Secret"]).0, Some(0));
+    let (code, _, err) = run_sbx(&home, &["recover", "empty", r"C:\Temp\missing.txt", dest.to_str().unwrap()]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("has no file"), "unexpected error: {err}");
+    assert!(!dest.exists());
+
     let _ = fs::remove_dir_all(&base);
 }
