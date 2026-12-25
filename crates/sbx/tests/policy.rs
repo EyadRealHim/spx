@@ -101,3 +101,25 @@ fn doctor_reports_minifilter_protocol_version() {
         "missing minifilter proto line in:\n{out}"
     );
 }
+
+#[test]
+fn driver_build_script_parses_without_errors() {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\driver\build.ps1");
+    assert!(script.exists(), "missing driver/build.ps1 at {}", script.display());
+    let ps = format!(
+        "$errors = $null; $tokens = $null; \
+         [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$tokens, [ref]$errors); \
+         if ($errors.Count -gt 0) {{ $errors | ForEach-Object {{ Write-Error $_.ToString() }}; exit 1 }}",
+        script.to_string_lossy().replace('\'', "''")
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &ps])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "driver/build.ps1 parse errors:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
