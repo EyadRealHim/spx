@@ -1301,3 +1301,66 @@ fn network_block_propagates_to_child_process() {
     assert!(run.status.success() && out.contains("netparent ok"), "netchild test failed:\n{out}");
     cleanup_box("netchild", &home, &base);
 }
+
+#[test]
+fn config_network_aliases_round_trip_and_status() {
+    let base = std::env::temp_dir().join(format!("sbx-adv-netalias-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+
+    assert!(sbx(&["config", "netalias", "network", "deny"]).status.success());
+    let st = sbx(&["status", "netalias"]);
+    assert!(st.status.success() && String::from_utf8_lossy(&st.stdout).contains("network: blocked"));
+
+    assert!(sbx(&["config", "netalias", "network", "on"]).status.success());
+    let st = sbx(&["status", "netalias"]);
+    assert!(st.status.success() && String::from_utf8_lossy(&st.stdout).contains("network: allowed"));
+
+    assert!(sbx(&["config", "netalias", "network", "off"]).status.success());
+    let st = sbx(&["status", "netalias"]);
+    assert!(st.status.success() && String::from_utf8_lossy(&st.stdout).contains("network: blocked"));
+
+    assert!(sbx(&["config", "netalias", "network", "allow"]).status.success());
+    let st = sbx(&["status", "netalias"]);
+    assert!(st.status.success() && String::from_utf8_lossy(&st.stdout).contains("network: allowed"));
+
+    cleanup_box("netalias", &home, &base);
+}
+
+#[test]
+fn blocks_external_dup_handle_open_and_allows_self_dup() {
+    if let Some(target_pid_str) = std::env::var_os("SBX_ADV_DUP_TARGET") {
+        use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle};
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE,
+        };
+        let target_pid: u32 = target_pid_str.to_string_lossy().parse().unwrap();
+        unsafe {
+            let ext = OpenProcess(PROCESS_DUP_HANDLE, 0, target_pid);
+            assert!(ext.is_null(), "OpenProcess(PROCESS_DUP_HANDLE) on external PID {target_pid} succeeded");
+
+            let me = GetCurrentProcess();
+            let mut dup = std::ptr::null_mut();
+            let ok = DuplicateHandle(me, me, me, &mut dup, 0, 0, DUPLICATE_SAME_ACCESS);
+            assert!(ok != 0 && !dup.is_null(), "self DuplicateHandle failed");
+            CloseHandle(dup);
+        }
+        println!("dup ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-dup-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "dupbox", me.to_str().unwrap(), "blocks_external_dup_handle_open_and_allows_self_dup", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_DUP_TARGET", std::process::id().to_string())
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("dup ok"), "dupbox test failed:\n{out}");
+    cleanup_box("dupbox", &home, &base);
+}

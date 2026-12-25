@@ -272,6 +272,16 @@ unsafe fn drop_listing(handle: HANDLE) {
     }
 }
 
+unsafe fn process_pid(process: HANDLE) -> u32 {
+    if process as isize == -1 {
+        GetCurrentProcessId()
+    } else if process.is_null() {
+        0
+    } else {
+        GetProcessId(process)
+    }
+}
+
 unsafe fn is_current_process(process: HANDLE) -> bool {
     process as isize == -1 || (!process.is_null() && GetProcessId(process) == GetCurrentProcessId())
 }
@@ -290,7 +300,13 @@ unsafe extern "system" fn duplicate_object(
     handle_attributes: u32,
     options: u32,
 ) -> Status {
-    const DUPLICATE_CLOSE_SOURCE: u32 = 0x1;
+    use sbx_core::security::{should_block_duplicate_object, DUPLICATE_CLOSE_SOURCE};
+    let self_pid = GetCurrentProcessId();
+    let src_pid = process_pid(source_process);
+    let dst_pid = process_pid(target_process);
+    if should_block_duplicate_object(self_pid, src_pid, dst_pid, options) {
+        return nt::ACCESS_DENIED;
+    }
     // Drop before forwarding: DUPLICATE_CLOSE_SOURCE closes the source handle
     // inside the kernel, and another thread could reuse its numeric value.
     if options & DUPLICATE_CLOSE_SOURCE != 0

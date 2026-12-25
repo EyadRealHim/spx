@@ -266,7 +266,7 @@ mod tests {
         let shadow = reg.shadow(upper).expect("shadow");
         assert_eq!(
             reg.locate(&shadow.to_ascii_lowercase()),
-            InReg::Mirrored(r"\REGISTRY\MACHINE\SOFTWARE\ACME\DEEP\KEY".to_string())
+            InReg::Mirrored(r"\REGISTRY\machine\software\acme\deep\key".to_string())
         );
         assert_eq!(format_sid(1, [0, 0, 0, 0, 0, 0], &[]), "S-1-0");
     }

@@ -72,6 +72,24 @@ pub fn should_block_open_thread(self_pid: u32, target_pid: u32, access: u32) -> 
 }
 
 /// Windows mandatory integrity level RIDs.
+
+/// `DUPLICATE_CLOSE_SOURCE` flag passed to `NtDuplicateObject`.
+pub const DUPLICATE_CLOSE_SOURCE: u32 = 0x0001;
+
+/// Returns `true` when `NtDuplicateObject` would close a handle owned by another
+/// process or steal a handle from another process into the current process.
+pub fn should_block_duplicate_object(
+    self_pid: u32,
+    source_pid: u32,
+    target_pid: u32,
+    options: u32,
+) -> bool {
+    if source_pid == 0 || source_pid == self_pid {
+        return false;
+    }
+    (options & DUPLICATE_CLOSE_SOURCE) != 0 || target_pid == self_pid
+}
+
 pub const LOW_INTEGRITY_RID: u32 = 0x1000;
 pub const MEDIUM_INTEGRITY_RID: u32 = 0x2000;
 pub const HIGH_INTEGRITY_RID: u32 = 0x3000;
@@ -148,5 +166,19 @@ mod tests {
         assert_eq!(integrity_name(MEDIUM_INTEGRITY_RID - 1), "low");
         assert_eq!(integrity_name(HIGH_INTEGRITY_RID - 1), "medium");
         assert_eq!(integrity_name(HIGH_INTEGRITY_RID + 0x1000), "high");
+    }
+
+    #[test]
+    fn blocks_cross_process_duplicate_object() {
+        // Same-process duplication and close-source are always allowed.
+        assert!(!should_block_duplicate_object(10, 10, 10, DUPLICATE_CLOSE_SOURCE));
+        assert!(!should_block_duplicate_object(10, 0, 10, DUPLICATE_CLOSE_SOURCE));
+        // Duplicating our own handle into another process (e.g. pipe handoff) is allowed.
+        assert!(!should_block_duplicate_object(10, 10, 20, 0));
+        // Closing or stealing handles from an external process is blocked.
+        assert!(should_block_duplicate_object(10, 20, 0, DUPLICATE_CLOSE_SOURCE));
+        assert!(should_block_duplicate_object(10, 20, 20, DUPLICATE_CLOSE_SOURCE));
+        assert!(should_block_duplicate_object(10, 20, 10, 0));
+        assert!(!should_block_duplicate_object(10, 20, 30, 0));
     }
 }
