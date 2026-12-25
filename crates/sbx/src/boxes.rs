@@ -298,3 +298,39 @@ pub fn logs(name: &str) -> Result<(), String> {
         Err(e) => Err(fail("cannot read", &path)(e)),
     }
 }
+
+#[cfg(windows)]
+pub fn gui() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate sbx.exe: {e}"))?;
+    let exe_dir = exe.parent().ok_or("cannot determine sbx.exe directory")?;
+    let candidates = [
+        exe_dir.join("sbx-gui.ps1"),
+        exe_dir.join("scripts").join("sbx-gui.ps1"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\scripts\sbx-gui.ps1"),
+    ];
+    let script = candidates
+        .iter()
+        .find(|p| p.exists())
+        .ok_or("could not find scripts/sbx-gui.ps1")?;
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &script.to_string_lossy(),
+            "-SbxExe",
+            &exe.to_string_lossy(),
+        ])
+        .status()
+        .map_err(|e| format!("failed to launch PowerShell GUI: {e}"))?;
+    if !status.success() {
+        return Err(format!("GUI exited with {status}"));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn gui() -> Result<(), String> {
+    Err("the desktop GUI is only available on Windows".into())
+}

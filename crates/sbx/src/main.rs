@@ -14,6 +14,7 @@ sbx - run programs in a box (prototype: not a security boundary)
   sbx list                              list boxes
   sbx status <box>                      show box summary (changes, rules, registry)
   sbx doctor                            show environment and active protections
+  sbx gui                               launch the minimal desktop GUI (Windows)
   sbx files <box>                       show what a box changed
   sbx recover <box> <file> [dest] [--force]
                                         copy a file out of a box
@@ -36,6 +37,7 @@ fn command(args: Vec<String>) -> Result<ExitCode, String> {
         ["list"] => boxes::list().map(|()| ExitCode::SUCCESS),
         ["status", name] => boxes::status(name).map(|()| ExitCode::SUCCESS),
         ["doctor"] => boxes::doctor().map(|()| ExitCode::SUCCESS),
+        ["gui"] => boxes::gui().map(|()| ExitCode::SUCCESS),
         ["files", name] => boxes::files(name).map(|()| ExitCode::SUCCESS),
         ["recover", name, file, rest @ ..] => {
             let force = rest.contains(&"--force");

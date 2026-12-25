@@ -1890,3 +1890,23 @@ fn network_block_denies_unc_path_read() {
     assert!(run.status.success() && out.contains("uncblk ok"), "uncblk failed:\n{out}");
     cleanup_box("uncblk", &home, &base);
 }
+
+#[test]
+fn gui_script_parses_without_errors() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\scripts\sbx-gui.ps1");
+    assert!(script.exists(), "missing GUI script at {}", script.display());
+    let ps_cmd = format!(
+        "$errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$errs); if ($errs.Count -gt 0) {{ $errs | ForEach-Object {{ Write-Error $_.Message }}; exit 1 }}",
+        script.to_string_lossy().replace('\'', "''")
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &ps_cmd])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "sbx-gui.ps1 parse errors:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

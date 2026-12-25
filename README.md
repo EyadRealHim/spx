@@ -35,6 +35,7 @@ sbx config <box> remove <kind> <path>
 sbx config <box> clear
 sbx logs <box>
 sbx doctor
+sbx gui
 sbx delete <box>
 ```
 
@@ -56,5 +57,5 @@ Boxes are kept in `%LOCALAPPDATA%\sbx\boxes` (override with `SBX_HOME`).
 - 64-bit programs only (`P2.5` 32-bit hook DLL not built yet)
 - No kernel minifilter driver yet (`P3.4`), so direct syscalls can bypass user-mode hooks
 - Full COM / out-of-process broker isolation requires kernel/broker support
-- No GUI yet (`P4.2`)
+- GUI is a minimal WinForms wrapper (`scripts\sbx-gui.ps1` / `sbx gui`)
 - Antivirus software may flag DLL injection

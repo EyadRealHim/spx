@@ -121,4 +121,4 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 
 ### Phase 4: usability
 - [x] P4.1 Per-box config file (`sbx.conf` + `sbx config` CLI + rename/listing enforcement + unit & integration tests)
-- [ ] P4.2 GUI
+- [x] P4.2 Simple GUI (minimal WinForms wrapper at `scripts/sbx-gui.ps1`, launched via `sbx gui`)
