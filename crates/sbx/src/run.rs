@@ -430,3 +430,27 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
         Ok(code)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quoted(arg: &str) -> String {
+        let mut out = String::new();
+        quote(arg, &mut out);
+        out
+    }
+
+    #[test]
+    fn quotes_plain_and_special_args_for_windows_crt() {
+        assert_eq!(quoted("simple"), "simple");
+        assert_eq!(quoted(r"C:\Tools\app.exe"), r"C:\Tools\app.exe");
+        assert_eq!(quoted(""), "\"\"");
+        assert_eq!(quoted("two words"), "\"two words\"");
+        assert_eq!(quoted("a\tb"), "\"a\tb\"");
+        assert_eq!(quoted(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quoted(r"C:\My Dir\"), r#""C:\My Dir\\""#);
+        assert_eq!(quoted(r#"a\\"b"#), r#""a\\\\\"b""#);
+        assert_eq!(quoted(r"a\b c"), r#""a\b c""#);
+    }
+}
