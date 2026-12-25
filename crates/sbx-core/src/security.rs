@@ -41,6 +41,36 @@ pub fn should_block_open_process(self_pid: u32, target_pid: u32, access: u32) ->
     target_pid != 0 && target_pid != self_pid && is_dangerous_process_access(access)
 }
 
+/// Win32 thread access rights that allow hijacking, suspending, or terminating
+/// another process's thread.
+pub const THREAD_TERMINATE: u32 = 0x0001;
+pub const THREAD_SUSPEND_RESUME: u32 = 0x0002;
+pub const THREAD_SET_CONTEXT: u32 = 0x0010;
+pub const THREAD_SET_INFORMATION: u32 = 0x0020;
+pub const THREAD_SET_THREAD_TOKEN: u32 = 0x0080;
+pub const THREAD_IMPERSONATE: u32 = 0x0100;
+pub const THREAD_DIRECT_IMPERSONATION: u32 = 0x0200;
+
+pub const DANGEROUS_THREAD_ACCESS: u32 = THREAD_TERMINATE
+    | THREAD_SUSPEND_RESUME
+    | THREAD_SET_CONTEXT
+    | THREAD_SET_INFORMATION
+    | THREAD_SET_THREAD_TOKEN
+    | THREAD_IMPERSONATE
+    | THREAD_DIRECT_IMPERSONATION
+    | WRITE_DAC
+    | WRITE_OWNER
+    | GENERIC_ALL
+    | GENERIC_WRITE;
+
+pub fn is_dangerous_thread_access(access: u32) -> bool {
+    access & DANGEROUS_THREAD_ACCESS != 0
+}
+
+pub fn should_block_open_thread(self_pid: u32, target_pid: u32, access: u32) -> bool {
+    target_pid != 0 && target_pid != self_pid && is_dangerous_thread_access(access)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,5 +95,15 @@ mod tests {
         assert!(should_block_open_process(100, 200, PROCESS_DUP_HANDLE));
         assert!(should_block_open_process(100, 200, PROCESS_TERMINATE));
         assert!(should_block_open_process(100, 200, PROCESS_ALL_ACCESS));
+    }
+
+    #[test]
+    fn enforces_thread_access_rules() {
+        const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
+        assert!(!should_block_open_thread(100, 100, THREAD_SET_CONTEXT));
+        assert!(!should_block_open_thread(100, 200, THREAD_QUERY_LIMITED_INFORMATION));
+        assert!(should_block_open_thread(100, 200, THREAD_SET_CONTEXT));
+        assert!(should_block_open_thread(100, 200, THREAD_SUSPEND_RESUME));
+        assert!(should_block_open_thread(100, 200, THREAD_TERMINATE));
     }
 }

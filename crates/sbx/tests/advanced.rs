@@ -633,3 +633,35 @@ fn blocks_external_process_injection_open() {
     assert!(run.status.success() && out.contains("proc-guard ok"), "proc-guard failed:\n{out}");
     cleanup_box("procguard", &home, &base);
 }
+
+#[test]
+fn blocked_paths_hidden_from_dir_listing() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_LISTBLK") {
+        let list = names(Path::new(&dir));
+        assert!(list.contains(&"visible.txt".to_string()), "visible.txt missing: {list:?}");
+        assert!(!list.contains(&"secret".to_string()), "blocked dir leaked in listing: {list:?}");
+        println!("listblk ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-listblk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    let box_dir = home.join("listblk");
+    fs::create_dir_all(host.join("secret")).unwrap();
+    fs::create_dir_all(&box_dir).unwrap();
+    fs::write(host.join(r"secret\top.txt"), "hidden").unwrap();
+    fs::write(host.join("visible.txt"), "ok").unwrap();
+    fs::write(box_dir.join("sbx.conf"), format!("block = {}\n", host.join("secret").display())).unwrap();
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "listblk", me.to_str().unwrap(), "blocked_paths_hidden_from_dir_listing", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_LISTBLK", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("listblk ok"), "listblk failed:\n{out}");
+    cleanup_box("listblk", &home, &base);
+}

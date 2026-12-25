@@ -87,6 +87,19 @@ impl BoxConfig {
         }
         FilePolicy::Redirect
     }
+
+    /// True if `v` itself or a direct/nested child path under `v` matches a `block` rule.
+    pub fn may_block_in(&self, v: &VPath) -> bool {
+        let dir = v.win32();
+        self.block.iter().any(|p| {
+            matches_prefix(&dir, p) || {
+                let d = dir.trim_end_matches('\\');
+                p.len() > d.len()
+                    && p.get(..d.len()).is_some_and(|h| h.eq_ignore_ascii_case(d))
+                    && p.as_bytes().get(d.len()) == Some(&b'\\')
+            }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +138,8 @@ mod tests {
         assert_eq!(cfg.policy(&VPath::new('C', r"Shared\cache.bin")), FilePolicy::PassThrough);
         assert_eq!(cfg.policy(&VPath::new('C', r"Shared2\cache.bin")), FilePolicy::Redirect);
         assert_eq!(cfg.policy(&VPath::new('C', r"Work\doc.txt")), FilePolicy::Redirect);
+        assert!(cfg.may_block_in(&VPath::new('C', "")));
+        assert!(cfg.may_block_in(&VPath::new('C', r"Secrets")));
+        assert!(!cfg.may_block_in(&VPath::new('C', r"Work")));
     }
 }

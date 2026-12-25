@@ -115,7 +115,7 @@ The default is to **fail closed**: if a write cannot be redirected, it is refuse
 
 ### Phase 3: real security
 - [ ] P3.1 Low-integrity or restricted token, so the kernel refuses escapes
-- [~] P3.2 Block routes through other processes (`NtOpenProcess` injection/write rights blocked for external PIDs + tests)
+- [~] P3.2 Block routes through other processes (`NtOpenProcess` + `NtOpenThread` blocked for external PIDs; blocked dirs hidden from listings + tests)
 - [ ] P3.3 Network rules per box
 - [ ] P3.4 Minifilter driver for file enforcement
 
