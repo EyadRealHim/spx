@@ -428,7 +428,7 @@ fn gui_xaml_and_script_parse_cleanly() {
          [void][System.Management.Automation.Language.Parser]::ParseFile('{s}', [ref]$tokens, [ref]$errors); \
          if ($errors.Count -gt 0) {{ $errors | ForEach-Object {{ Write-Error $_.ToString() }}; exit 1 }}; \
          $text = Get-Content -Raw -Path '{s}'; \
-         if ($text -notmatch '(?s)\[xml\]\$xaml = @''\r?\n(.*?)\r?\n''@') {{ Write-Error 'XAML block missing'; exit 2 }}; \
+         if ($text -notmatch '(?s)\\[xml\\]\\$xaml = @''\\r?\\n(.*?)\\r?\\n''@') {{ Write-Error 'XAML block missing'; exit 2 }}; \
          [void][xml]$Matches[1]",
         s = script.to_string_lossy().replace('\'', "''")
     );
