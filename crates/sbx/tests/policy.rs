@@ -88,3 +88,16 @@ fn policy_cli_rejects_missing_box() {
     let _ = fs::remove_dir_all(&base);
     assert!(!ok && err.contains("no box called"), "expected missing box error, got: {err}");
 }
+
+#[test]
+fn doctor_reports_minifilter_protocol_version() {
+    let base = std::env::temp_dir().join(format!("sbx-policy-doc-{}", std::process::id()));
+    let _ = fs::create_dir_all(&base);
+    let (ok, out, err) = run_sbx(&base, &["doctor"]);
+    let _ = fs::remove_dir_all(&base);
+    assert!(ok, "doctor failed: {err}");
+    assert!(
+        out.contains("minifilter proto: SBXF v1 (\\SbxFltPort)"),
+        "missing minifilter proto line in:\n{out}"
+    );
+}

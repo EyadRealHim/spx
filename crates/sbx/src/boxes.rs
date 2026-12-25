@@ -271,6 +271,12 @@ pub fn doctor() -> Result<(), String> {
     println!("hook dll (x64): {dll64_status}");
     println!("hook dll (x86): {dll32_status}");
     println!(
+        "minifilter proto: {} v{} ({})",
+        std::str::from_utf8(&sbx_core::driver_proto::PROTO_MAGIC).unwrap_or("?"),
+        sbx_core::driver_proto::PROTO_VERSION,
+        sbx_core::driver_proto::FILTER_PORT_NAME
+    );
+    println!(
         "protections: NtOpenProcess, NtOpenThread, NtDuplicateObject, low-il, network=block, {} ipc pipes",
         sbx_core::security::BLOCKED_IPC_PIPES.len()
     );

@@ -5,11 +5,67 @@
 //! formatted according to [`crate::driver_proto`].
 
 use crate::config::BoxConfig;
-use crate::driver_proto::{evaluate_request, PolicyRequest, PolicyResponse, MAX_PATH_CHARS, REQ_HEADER_LEN};
+use crate::driver_proto::{
+    evaluate_request, FilterAction, PolicyRequest, PolicyResponse, MAX_PATH_CHARS, REQ_HEADER_LEN,
+};
 use crate::BoxLayout;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+
+/// Point-in-time snapshot of [`BrokerState`] policy decisions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BrokerStatsSnapshot {
+    pub allowed: u64,
+    pub denied: u64,
+    pub redirected: u64,
+    pub malformed: u64,
+}
+
+impl BrokerStatsSnapshot {
+    pub fn total(&self) -> u64 {
+        self.allowed + self.denied + self.redirected + self.malformed
+    }
+}
+
+#[derive(Debug, Default)]
+struct BrokerStats {
+    allowed: AtomicU64,
+    denied: AtomicU64,
+    redirected: AtomicU64,
+    malformed: AtomicU64,
+}
+
+impl BrokerStats {
+    fn record_action(&self, action: FilterAction) {
+        match action {
+            FilterAction::Allow => self.allowed.fetch_add(1, Ordering::Relaxed),
+            FilterAction::Deny => self.denied.fetch_add(1, Ordering::Relaxed),
+            FilterAction::Redirect => self.redirected.fetch_add(1, Ordering::Relaxed),
+        };
+    }
+
+    fn record_malformed(&self) {
+        self.malformed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> BrokerStatsSnapshot {
+        BrokerStatsSnapshot {
+            allowed: self.allowed.load(Ordering::Relaxed),
+            denied: self.denied.load(Ordering::Relaxed),
+            redirected: self.redirected.load(Ordering::Relaxed),
+            malformed: self.malformed.load(Ordering::Relaxed),
+        }
+    }
+
+    fn reset(&self) {
+        self.allowed.store(0, Ordering::Relaxed);
+        self.denied.store(0, Ordering::Relaxed);
+        self.redirected.store(0, Ordering::Relaxed);
+        self.malformed.store(0, Ordering::Relaxed);
+    }
+}
 
 /// Maximum framed broker message size in bytes.
 pub const MAX_FRAME_BYTES: usize = REQ_HEADER_LEN + MAX_PATH_CHARS * 2;
@@ -57,11 +113,22 @@ pub struct BoxSession {
 #[derive(Debug, Default)]
 pub struct BrokerState {
     pids: HashMap<u32, Arc<BoxSession>>,
+    stats: BrokerStats,
 }
 
 impl BrokerState {
     pub fn new() -> Self {
-        BrokerState { pids: HashMap::new() }
+        BrokerState { pids: HashMap::new(), stats: BrokerStats::default() }
+    }
+
+    /// Return a snapshot of decision counts recorded by this broker.
+    pub fn stats(&self) -> BrokerStatsSnapshot {
+        self.stats.snapshot()
+    }
+
+    /// Zero all decision counters.
+    pub fn reset_stats(&self) {
+        self.stats.reset();
     }
 
     /// Attach a root process `pid` to a box session.
@@ -97,10 +164,12 @@ impl BrokerState {
     /// Evaluate a decoded [`PolicyRequest`]. Untracked host PIDs are allowed;
     /// tracked PIDs are evaluated against their box's layout and config.
     pub fn evaluate(&self, req: &PolicyRequest) -> PolicyResponse {
-        let Some(session) = self.pids.get(&req.pid) else {
-            return PolicyResponse::allow();
+        let resp = match self.pids.get(&req.pid) {
+            Some(session) => evaluate_request(&session.layout, &session.config, req),
+            None => PolicyResponse::allow(),
         };
-        evaluate_request(&session.layout, &session.config, req)
+        self.stats.record_action(resp.action);
+        resp
     }
 
     /// Decode a raw wire request from `SbxFlt.sys`, evaluate it, and encode the
@@ -108,7 +177,10 @@ impl BrokerState {
     pub fn handle_wire_message(&self, raw_request: &[u8]) -> Vec<u8> {
         let response = match PolicyRequest::decode(raw_request) {
             Ok(req) => self.evaluate(&req),
-            Err(_) => PolicyResponse::deny(),
+            Err(_) => {
+                self.stats.record_malformed();
+                PolicyResponse::deny()
+            }
         };
         response
             .encode()
@@ -136,7 +208,7 @@ pub fn shared_broker() -> SharedBroker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver_proto::{FilterAction, FilterOp};
+    use crate::driver_proto::FilterOp;
     use crate::nt;
 
     fn req(op: FilterOp, pid: u32, access: u32, disp: u32, path: &str) -> PolicyRequest {
@@ -369,6 +441,38 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        assert_eq!(shared.read().unwrap().tracked_count(), 1);
+        let b = shared.read().unwrap();
+        assert_eq!(b.tracked_count(), 1);
+        assert_eq!(b.stats().redirected, 80);
+        assert_eq!(b.stats().total(), 80);
+    }
+
+    #[test]
+    fn stats_track_decisions_malformed_and_reset() {
+        let mut broker = BrokerState::new();
+        broker.register_process(
+            9,
+            "stats".to_string(),
+            BoxLayout::new(r"C:\boxes\stats"),
+            BoxConfig::parse("block = C:\\No\n"),
+        );
+
+        let allow_host = req(FilterOp::CreateOrOpen, 999, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\a");
+        let redirect_w = req(FilterOp::CreateOrOpen, 9, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\w");
+        let deny_block = req(FilterOp::CreateOrOpen, 9, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\No\s");
+        assert_eq!(broker.evaluate(&allow_host).action, FilterAction::Allow);
+        assert_eq!(broker.evaluate(&redirect_w).action, FilterAction::Redirect);
+        assert_eq!(broker.evaluate(&deny_block).action, FilterAction::Deny);
+        let _ = broker.handle_wire_message(b"BAD");
+
+        assert_eq!(
+            broker.stats(),
+            BrokerStatsSnapshot { allowed: 1, denied: 1, redirected: 1, malformed: 1 }
+        );
+        assert_eq!(broker.stats().total(), 4);
+
+        broker.reset_stats();
+        assert_eq!(broker.stats(), BrokerStatsSnapshot::default());
+        assert_eq!(broker.stats().total(), 0);
     }
 }
