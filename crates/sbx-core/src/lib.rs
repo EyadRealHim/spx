@@ -160,7 +160,7 @@ pub fn classify(path: &str) -> NtTarget {
     }
     let Some(tail) = tail.strip_prefix('\\') else { return NtTarget::Other };
 
-    let mut parts: Vec<&str> = tail.split('\\').filter(|p| !p.is_empty()).collect();
+    let mut parts: Vec<&str> = tail.split('\\').filter(|p| !p.is_empty() && *p != ".").collect();
     let mut stream = String::new();
     if let Some(last) = parts.last_mut() {
         if let Some(i) = last.find(':') {
@@ -315,6 +315,9 @@ mod tests {
     fn refuses_dot_dot() {
         assert_eq!(classify(r"\??\C:\a\..\..\b"), NtTarget::Invalid);
         assert_eq!(classify(r"\??\C:\a\.. \b"), NtTarget::Invalid);
+        assert_eq!(classify(r"\??\C:\a\...\b"), NtTarget::Invalid);
+        assert_eq!(classify(r"\??\C:\a\.\b"), NtTarget::Drive(VPath::new('C', r"a\b")));
+        assert_eq!(classify(r"\??\C:\a\."), NtTarget::Drive(VPath::new('C', r"a")));
     }
 
     #[test]
