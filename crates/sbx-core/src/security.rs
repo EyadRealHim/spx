@@ -73,6 +73,55 @@ pub fn should_block_open_thread(self_pid: u32, target_pid: u32, access: u32) -> 
 
 /// Windows mandatory integrity level RIDs.
 
+
+/// Privileged Windows RPC/service named pipes that could be used to escape the box.
+const BLOCKED_IPC_PIPES: &[&str] = &[
+    "svcctl",   // Service Control Manager
+    "atsvc",    // Task Scheduler
+    "samr",     // Security Account Manager
+    "lsarpc",   // Local Security Authority
+    "eventlog", // Event Log service
+    "winreg",   // Remote Registry
+];
+
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// Returns `true` if `path` refers to the AFD socket device (`\Device\Afd`).
+pub fn is_afd_device(path: &str) -> bool {
+    let Some(rest) = strip_prefix_ci(path, r"\Device\Afd") else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with('\\')
+}
+
+/// Returns `true` if `path` targets a privileged Windows service named pipe
+/// (under `\Device\NamedPipe\`, `\??\pipe\`, `\DosDevices\pipe\`, or `\\?\pipe\`).
+pub fn is_blocked_ipc_pipe(path: &str) -> bool {
+    let Some(mut rest) = [
+        r"\Device\NamedPipe\",
+        r"\??\pipe\",
+        r"\DosDevices\pipe\",
+        r"\\?\pipe\",
+        r"\GLOBAL??\pipe\",
+    ]
+    .iter()
+    .find_map(|p| strip_prefix_ci(path, p))
+    else {
+        return false;
+    };
+    while let Some(t) = strip_prefix_ci(rest, r"Global\") {
+        rest = t;
+    }
+    let name = rest.split('\\').next().unwrap_or("");
+    BLOCKED_IPC_PIPES.iter().any(|b| name.eq_ignore_ascii_case(b))
+}
+
 /// `DUPLICATE_CLOSE_SOURCE` flag passed to `NtDuplicateObject`.
 pub const DUPLICATE_CLOSE_SOURCE: u32 = 0x0001;
 
@@ -180,5 +229,29 @@ mod tests {
         assert!(should_block_duplicate_object(10, 20, 20, DUPLICATE_CLOSE_SOURCE));
         assert!(should_block_duplicate_object(10, 20, 10, 0));
         assert!(!should_block_duplicate_object(10, 20, 30, 0));
+    }
+
+    #[test]
+    fn blocks_privileged_ipc_pipes() {
+        assert!(is_blocked_ipc_pipe(r"\Device\NamedPipe\svcctl"));
+        assert!(is_blocked_ipc_pipe(r"\Device\NamedPipe\ATSVC"));
+        assert!(is_blocked_ipc_pipe(r"\??\pipe\samr"));
+        assert!(is_blocked_ipc_pipe(r"\\?\PIPE\lsarpc"));
+        assert!(is_blocked_ipc_pipe(r"\DosDevices\pipe\Global\eventlog"));
+        assert!(is_blocked_ipc_pipe(r"\Device\NamedPipe\winreg\sub"));
+
+        assert!(!is_blocked_ipc_pipe(r"\Device\NamedPipe\my_app_pipe"));
+        assert!(!is_blocked_ipc_pipe(r"\??\pipe\svcctl_custom"));
+        assert!(!is_blocked_ipc_pipe(r"\Device\NamedPipe\chrome.sync.123"));
+        assert!(!is_blocked_ipc_pipe(r"\??\C:\svcctl"));
+    }
+
+    #[test]
+    fn detects_afd_device_paths() {
+        assert!(is_afd_device(r"\Device\Afd"));
+        assert!(is_afd_device(r"\device\afd\Endpoint"));
+        assert!(is_afd_device(r"\DEVICE\AFD\AsyncConnectHlp"));
+        assert!(!is_afd_device(r"\Device\AfdOther"));
+        assert!(!is_afd_device(r"\??\C:\Device\Afd"));
     }
 }

@@ -270,4 +270,16 @@ mod tests {
         );
         assert_eq!(format_sid(1, [0, 0, 0, 0, 0, 0], &[]), "S-1-0");
     }
+
+    #[test]
+    fn handles_wow64_and_deep_whiteout_ancestors() {
+        let reg = RegLayout::new(ROOT);
+        let host = r"\REGISTRY\MACHINE\SOFTWARE\WOW6432Node\Acme\App\Settings";
+        let shadow = reg.shadow(host).expect("wow64 shadow");
+        assert_eq!(reg.locate(&shadow), InReg::Mirrored(host.to_string()));
+        let anc = reg.deleted_key_ancestors(host);
+        assert_eq!(anc.len(), 6);
+        assert_eq!(anc[0], format!(r"{ROOT}\deleted\MACHINE\SOFTWARE\WOW6432Node\Acme\App\Settings"));
+        assert_eq!(anc[5], format!(r"{ROOT}\deleted\MACHINE"));
+    }
 }

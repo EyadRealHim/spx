@@ -264,10 +264,10 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
         name
     };
 
-    if state().config.block_network
-        && full.len() >= 11
-        && full[..11].eq_ignore_ascii_case(r"\Device\Afd")
-    {
+    if sbx_core::security::is_blocked_ipc_pipe(&full) {
+        return Plan::Fail(nt::ACCESS_DENIED);
+    }
+    if state().config.block_network && sbx_core::security::is_afd_device(&full) {
         return Plan::Fail(nt::ACCESS_DENIED);
     }
 

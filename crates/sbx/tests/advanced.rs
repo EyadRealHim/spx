@@ -1364,3 +1364,262 @@ fn blocks_external_dup_handle_open_and_allows_self_dup() {
     assert!(run.status.success() && out.contains("dup ok"), "dupbox test failed:\n{out}");
     cleanup_box("dupbox", &home, &base);
 }
+
+#[test]
+fn blocks_privileged_named_pipes_and_allows_local_pipe_lookup() {
+    if std::env::var_os("SBX_ADV_PIPES").is_some() {
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
+            GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
+        let open = |name: &str| unsafe {
+            let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let h = CreateFileW(
+                w.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            let err = GetLastError();
+            if h != INVALID_HANDLE_VALUE {
+                CloseHandle(h);
+                Ok(())
+            } else {
+                Err(err)
+            }
+        };
+        for pipe in [
+            r"\\.\pipe\svcctl",
+            r"\\.\pipe\atsvc",
+            r"\\.\pipe\samr",
+            r"\\.\pipe\lsarpc",
+        ] {
+            let res = open(pipe);
+            assert_eq!(res, Err(ERROR_ACCESS_DENIED), "{pipe}: expected ACCESS_DENIED, got {res:?}");
+        }
+        let benign = format!(r"\\.\pipe\sbx-nonexistent-{}", std::process::id());
+        let res = open(&benign);
+        assert_eq!(res, Err(ERROR_FILE_NOT_FOUND), "benign pipe should not be access-denied: {res:?}");
+        println!("pipes ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-pipes-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "pipebox", me.to_str().unwrap(), "blocks_privileged_named_pipes_and_allows_local_pipe_lookup", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_PIPES", "1")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("pipes ok"), "pipebox failed:\n{out}");
+    cleanup_box("pipebox", &home, &base);
+}
+
+#[test]
+fn multiple_runs_accumulate_and_recover_specific_file() {
+    if let Some(val) = std::env::var_os("SBX_ADV_MULTI") {
+        let dir = Path::new(&val);
+        let phase = std::env::var("SBX_ADV_MULTI_PHASE").unwrap();
+        if phase == "1" {
+            fs::write(dir.join("one.txt"), "first").unwrap();
+            fs::write(dir.join("two.txt"), "second").unwrap();
+        } else {
+            assert_eq!(fs::read_to_string(dir.join("one.txt")).unwrap(), "first");
+            fs::write(dir.join("three.txt"), "third").unwrap();
+        }
+        println!("multi-{phase} ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-multi-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    let me = std::env::current_exe().unwrap();
+
+    for phase in ["1", "2"] {
+        let run = Command::new(sbx_exe())
+            .args(["run", "multibox", me.to_str().unwrap(), "multiple_runs_accumulate_and_recover_specific_file", "--exact", "--nocapture"])
+            .env("SBX_HOME", &home)
+            .env("SBX_ADV_MULTI", &host)
+            .env("SBX_ADV_MULTI_PHASE", phase)
+            .output()
+            .unwrap();
+        assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).contains(&format!("multi-{phase} ok")));
+    }
+
+    let rec = base.join("recovered_two.txt");
+    let r = Command::new(sbx_exe())
+        .args(["recover", "multibox", host.join("two.txt").to_str().unwrap(), rec.to_str().unwrap()])
+        .env("SBX_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(r.status.success());
+    assert_eq!(fs::read_to_string(&rec).unwrap(), "second");
+    assert!(!host.join("one.txt").exists());
+    assert!(!host.join("two.txt").exists());
+    assert!(!host.join("three.txt").exists());
+    cleanup_box("multibox", &home, &base);
+}
+
+#[test]
+fn block_inside_passthrough_still_blocks() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_NESTED_CFG") {
+        let dir = Path::new(&dir);
+        assert!(fs::read(dir.join(r"open\secret\k.txt")).is_err(), "nested block read succeeded");
+        assert!(fs::write(dir.join(r"open\secret\k.txt"), "bad").is_err(), "nested block write succeeded");
+        assert!(!names(&dir.join("open")).contains(&"secret".to_string()), "nested block dir visible");
+        assert!(fs::write(dir.join(r"open\ok.txt"), "direct").is_ok(), "passthrough write failed");
+        println!("nested-cfg ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-ncfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(host.join(r"open\secret")).unwrap();
+    fs::write(host.join(r"open\secret\k.txt"), "hidden").unwrap();
+
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "ncfg", "passthrough", host.join("open").to_str().unwrap()]).status.success());
+    assert!(sbx(&["config", "ncfg", "block", host.join(r"open\secret").to_str().unwrap()]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "ncfg", me.to_str().unwrap(), "block_inside_passthrough_still_blocks", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_NESTED_CFG", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("nested-cfg ok"), "ncfg failed:\n{out}");
+    assert_eq!(fs::read_to_string(host.join(r"open\secret\k.txt")).unwrap(), "hidden");
+    assert_eq!(fs::read_to_string(host.join(r"open\ok.txt")).unwrap(), "direct");
+    cleanup_box("ncfg", &home, &base);
+}
+
+#[test]
+fn copy_on_write_preserves_host_content_on_truncate_and_append() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_COW") {
+        use std::io::Write;
+        let f = Path::new(&dir).join("data.txt");
+        let mut h = fs::OpenOptions::new().append(true).open(&f).unwrap();
+        h.write_all(b"+appended").unwrap();
+        drop(h);
+        assert_eq!(fs::read_to_string(&f).unwrap(), "original+appended");
+        fs::write(&f, "truncated").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "truncated");
+        println!("cow ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-cow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    fs::write(host.join("data.txt"), "original").unwrap();
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "cowbox", me.to_str().unwrap(), "copy_on_write_preserves_host_content_on_truncate_and_append", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_COW", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("cow ok"), "cowbox failed:\n{out}");
+    assert_eq!(fs::read_to_string(host.join("data.txt")).unwrap(), "original");
+    let st = Command::new(sbx_exe()).args(["status", "cowbox"]).env("SBX_HOME", &home).output().unwrap();
+    assert!(String::from_utf8_lossy(&st.stdout).contains("0 new, 1 modified, 0 deleted"));
+    cleanup_box("cowbox", &home, &base);
+}
+
+#[test]
+fn low_integrity_with_network_block_combined() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_LOW_NET") {
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0");
+        assert!(udp.is_err(), "UDP bind succeeded under --low-il + network=block");
+        let medium_file = Path::new(&dir).join("medium.txt");
+        assert!(fs::write(&medium_file, "blocked").is_err(), "write to medium-IL dir succeeded");
+        println!("lownet ok");
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-lownet-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(&host).unwrap();
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "lownet", "network", "block"]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "lownet", "--low-il", me.to_str().unwrap(), "low_integrity_with_network_block_combined", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_LOW_NET", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("lownet ok"), "lownet failed:\n{out}");
+    cleanup_box("lownet", &home, &base);
+}
+
+#[test]
+fn child_process_inherits_block_and_passthrough_rules() {
+    if let Some(dir) = std::env::var_os("SBX_ADV_CHILD_CFG") {
+        let dir = Path::new(&dir);
+        if std::env::var_os("SBX_ADV_CHILD_ROLE").is_some() {
+            assert!(fs::read(dir.join(r"secret\s.txt")).is_err(), "child read blocked file");
+            assert!(!names(dir).contains(&"secret".to_string()), "child listed blocked dir");
+            assert!(fs::write(dir.join(r"open\from_child.txt"), "ok").is_ok(), "child passthrough write failed");
+            println!("child-cfg ok");
+        } else {
+            let me = std::env::current_exe().unwrap();
+            let out = Command::new(me)
+                .args(["child_process_inherits_block_and_passthrough_rules", "--exact", "--nocapture"])
+                .env("SBX_ADV_CHILD_CFG", dir)
+                .env("SBX_ADV_CHILD_ROLE", "child")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success() && String::from_utf8_lossy(&out.stdout).contains("child-cfg ok"),
+                "child failed: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            println!("parent-cfg ok");
+        }
+        return;
+    }
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-ccfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (host, home) = (base.join("host"), base.join("boxes"));
+    fs::create_dir_all(host.join("secret")).unwrap();
+    fs::create_dir_all(host.join("open")).unwrap();
+    fs::write(host.join(r"secret\s.txt"), "no").unwrap();
+
+    let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
+    assert!(sbx(&["config", "ccfg", "block", host.join("secret").to_str().unwrap()]).status.success());
+    assert!(sbx(&["config", "ccfg", "passthrough", host.join("open").to_str().unwrap()]).status.success());
+
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "ccfg", me.to_str().unwrap(), "child_process_inherits_block_and_passthrough_rules", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_CHILD_CFG", &host)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("parent-cfg ok"), "ccfg failed:\n{out}");
+    assert_eq!(fs::read_to_string(host.join(r"open\from_child.txt")).unwrap(), "ok");
+    cleanup_box("ccfg", &home, &base);
+}
