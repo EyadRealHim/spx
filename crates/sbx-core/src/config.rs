@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(cfg.policy(&VPath::new('C', r"Work\readme.txt")), FilePolicy::PassThrough);
         assert_eq!(cfg.policy(&VPath::new('C', r"Work\Secrets\a.key")), FilePolicy::Block);
         assert_eq!(cfg.policy(&VPath::new('C', r"Work\Secrets\Inner\b.txt")), FilePolicy::Block);
-        assert_eq!(cfg.policy(&VPath::new('C', r"WorkOther\x.txt")), FilePolicy::Boxed);
+        assert_eq!(cfg.policy(&VPath::new('C', r"WorkOther\x.txt")), FilePolicy::Redirect);
 
         assert!(BoxConfig::validate_rule("block", "").is_err());
         assert!(BoxConfig::validate_rule("block", r"relative\path").is_err());
