@@ -496,7 +496,8 @@ unsafe extern "system" fn set_information(
     }
 }
 
-/// `FILE_RENAME_INFORMATION`: flags @0, root handle @8, name length @16, name @20.
+/// `FILE_RENAME_INFORMATION`: flags @0, root handle @ptr, name length @2*ptr, name @2*ptr+4.
+/// (x64: 8/16/20, x86: 4/8/12.)
 unsafe fn rename(
     handle: HANDLE,
     iosb: *mut IoStatusBlock,
@@ -504,18 +505,20 @@ unsafe fn rename(
     length: u32,
     class: u32,
 ) -> Status {
-    if info.is_null() || length < 20 {
+    let abi = sbx_core::nt::RenameInfoLayout::current();
+    if info.is_null() || (length as usize) < abi.name_offset {
         return nt::ACCESS_DENIED;
     }
     let Some((source, InBox::Mirrored(_))) = handle_vpath(handle) else { return nt::ACCESS_DENIED };
     let replace = *info & 1 != 0;
-    let root = std::ptr::read_unaligned(info.add(8).cast::<HANDLE>());
-    let name_length = std::ptr::read_unaligned(info.add(16).cast::<u32>()) as usize;
-    if 20 + name_length > length as usize {
+    let root = std::ptr::read_unaligned(info.add(abi.root_offset).cast::<HANDLE>());
+    let name_length = std::ptr::read_unaligned(info.add(abi.name_length_offset).cast::<u32>()) as usize;
+    if abi.name_offset.checked_add(name_length).is_none_or(|end| end > length as usize) {
         return nt::ACCESS_DENIED;
     }
-    let name: Vec<u16> =
-        (0..name_length / 2).map(|i| std::ptr::read_unaligned(info.add(20 + i * 2).cast::<u16>())).collect();
+    let name: Vec<u16> = (0..name_length / 2)
+        .map(|i| std::ptr::read_unaligned(info.add(abi.name_offset + i * 2).cast::<u16>()))
+        .collect();
     let name = String::from_utf16_lossy(&name);
     let full = if !root.is_null() {
         match handle_path(root) {
@@ -562,14 +565,14 @@ unsafe fn rename(
     }
 
     let new_name: Vec<u16> = format!(r"\??\{target_shadow}{}", target.stream).encode_utf16().collect();
-    let bytes = 20 + new_name.len() * 2;
+    let bytes = abi.name_offset + new_name.len() * 2;
     // u64 storage keeps the structure aligned.
     let mut buffer = vec![0u64; bytes.div_ceil(8) + 1];
     let out = buffer.as_mut_ptr().cast::<u8>();
     std::ptr::copy_nonoverlapping(info, out, 4);
-    std::ptr::write_unaligned(out.add(16).cast::<u32>(), (new_name.len() * 2) as u32);
-    std::ptr::copy_nonoverlapping(new_name.as_ptr().cast::<u8>(), out.add(20), new_name.len() * 2);
-    let status = SET_INFORMATION.get()(handle, iosb, out, bytes.max(24) as u32, class);
+    std::ptr::write_unaligned(out.add(abi.name_length_offset).cast::<u32>(), (new_name.len() * 2) as u32);
+    std::ptr::copy_nonoverlapping(new_name.as_ptr().cast::<u8>(), out.add(abi.name_offset), new_name.len() * 2);
+    let status = SET_INFORMATION.get()(handle, iosb, out, bytes.max(abi.name_offset + 4) as u32, class);
     if status >= 0 && !same {
         if host_exists(&source) {
             mark_deleted(&source);

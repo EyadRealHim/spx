@@ -284,6 +284,27 @@ pub mod nt {
     pub fn may_create(disposition: u32) -> bool {
         matches!(disposition, FILE_SUPERSEDE | FILE_CREATE | FILE_OPEN_IF | FILE_OVERWRITE_IF)
     }
+
+    /// Byte offsets inside `FILE_RENAME_INFORMATION` for a given pointer width (4 or 8 bytes).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RenameInfoLayout {
+        pub root_offset: usize,
+        pub name_length_offset: usize,
+        pub name_offset: usize,
+    }
+
+    impl RenameInfoLayout {
+        pub const fn for_pointer_width(ptr_bytes: usize) -> Self {
+            let root_offset = ptr_bytes;
+            let name_length_offset = ptr_bytes * 2;
+            let name_offset = name_length_offset + 4;
+            RenameInfoLayout { root_offset, name_length_offset, name_offset }
+        }
+
+        pub const fn current() -> Self {
+            Self::for_pointer_width(std::mem::size_of::<usize>())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -442,5 +463,21 @@ mod tests {
         }
         assert!(!may_create(FILE_OPEN));
         assert!(!may_create(FILE_OVERWRITE));
+    }
+
+    #[test]
+    fn rename_info_layout_matches_x86_and_x64_abi() {
+        let x86 = nt::RenameInfoLayout::for_pointer_width(4);
+        assert_eq!(x86.root_offset, 4);
+        assert_eq!(x86.name_length_offset, 8);
+        assert_eq!(x86.name_offset, 12);
+
+        let x64 = nt::RenameInfoLayout::for_pointer_width(8);
+        assert_eq!(x64.root_offset, 8);
+        assert_eq!(x64.name_length_offset, 16);
+        assert_eq!(x64.name_offset, 20);
+
+        let cur = nt::RenameInfoLayout::current();
+        assert_eq!(cur.root_offset, std::mem::size_of::<usize>());
     }
 }
