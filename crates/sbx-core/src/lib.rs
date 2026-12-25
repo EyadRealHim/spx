@@ -4,6 +4,7 @@
 pub mod config;
 pub mod dirinfo;
 pub mod registry;
+pub mod security;
 #[cfg(windows)]
 pub mod inject;
 

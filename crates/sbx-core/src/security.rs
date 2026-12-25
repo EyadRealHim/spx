@@ -1,0 +1,69 @@
+//! Pure-Rust rules for blocking cross-process escape attempts (P3.2).
+
+/// Win32 process access rights that allow modifying, terminating, or injecting
+/// into another process.
+pub const PROCESS_TERMINATE: u32 = 0x0001;
+pub const PROCESS_CREATE_THREAD: u32 = 0x0002;
+pub const PROCESS_VM_OPERATION: u32 = 0x0008;
+pub const PROCESS_VM_WRITE: u32 = 0x0020;
+pub const PROCESS_DUP_HANDLE: u32 = 0x0040;
+pub const PROCESS_CREATE_PROCESS: u32 = 0x0080;
+pub const PROCESS_SET_INFORMATION: u32 = 0x0200;
+pub const PROCESS_SUSPEND_RESUME: u32 = 0x0800;
+pub const WRITE_DAC: u32 = 0x0004_0000;
+pub const WRITE_OWNER: u32 = 0x0008_0000;
+pub const GENERIC_ALL: u32 = 0x1000_0000;
+pub const GENERIC_WRITE: u32 = 0x4000_0000;
+
+pub const DANGEROUS_PROCESS_ACCESS: u32 = PROCESS_TERMINATE
+    | PROCESS_CREATE_THREAD
+    | PROCESS_VM_OPERATION
+    | PROCESS_VM_WRITE
+    | PROCESS_DUP_HANDLE
+    | PROCESS_CREATE_PROCESS
+    | PROCESS_SET_INFORMATION
+    | PROCESS_SUSPEND_RESUME
+    | WRITE_DAC
+    | WRITE_OWNER
+    | GENERIC_ALL
+    | GENERIC_WRITE;
+
+/// Does `access` request rights capable of injecting into or disrupting another process?
+pub fn is_dangerous_process_access(access: u32) -> bool {
+    access & DANGEROUS_PROCESS_ACCESS != 0
+}
+
+/// Should `NtOpenProcess` refuse this call?
+///
+/// Always allows opening the current process (`target_pid == self_pid`) and
+/// read-only/wait handles (`SYNCHRONIZE`, `PROCESS_QUERY_LIMITED_INFORMATION`).
+pub fn should_block_open_process(self_pid: u32, target_pid: u32, access: u32) -> bool {
+    target_pid != 0 && target_pid != self_pid && is_dangerous_process_access(access)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_ALL_ACCESS: u32 = 0x001F_FFFF;
+
+    #[test]
+    fn allows_self_and_readonly_access() {
+        assert!(!should_block_open_process(100, 100, PROCESS_ALL_ACCESS));
+        assert!(!should_block_open_process(100, 0, PROCESS_ALL_ACCESS));
+        assert!(!should_block_open_process(100, 200, PROCESS_QUERY_LIMITED_INFORMATION));
+        assert!(!should_block_open_process(100, 200, SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION));
+    }
+
+    #[test]
+    fn blocks_dangerous_access_on_other_processes() {
+        assert!(should_block_open_process(100, 200, PROCESS_VM_WRITE));
+        assert!(should_block_open_process(100, 200, PROCESS_CREATE_THREAD));
+        assert!(should_block_open_process(100, 200, PROCESS_VM_OPERATION));
+        assert!(should_block_open_process(100, 200, PROCESS_DUP_HANDLE));
+        assert!(should_block_open_process(100, 200, PROCESS_TERMINATE));
+        assert!(should_block_open_process(100, 200, PROCESS_ALL_ACCESS));
+    }
+}

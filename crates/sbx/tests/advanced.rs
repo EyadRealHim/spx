@@ -571,3 +571,65 @@ fn per_box_config_block_and_passthrough() {
     assert!(!host.join("normal.txt").exists(), "normal file leaked to real host");
     cleanup_box("cfg", &home, &base);
 }
+
+#[test]
+fn blocks_external_process_injection_open() {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, PROCESS_ALL_ACCESS, PROCESS_CREATE_THREAD,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_WRITE,
+    };
+
+    if let Some(pid_str) = std::env::var_os("SBX_ADV_EXT_PID") {
+        let ext_pid: u32 = pid_str.to_string_lossy().parse().expect("valid ext pid");
+        unsafe {
+            // Read-only query on external process must still work.
+            let ro = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, ext_pid);
+            assert!(!ro.is_null(), "read-only OpenProcess on external pid failed");
+            CloseHandle(ro);
+
+            // Injection / full-access opens on external process must be denied.
+            for (label, access) in [
+                ("VM_WRITE|CREATE_THREAD", PROCESS_VM_WRITE | PROCESS_CREATE_THREAD),
+                ("ALL_ACCESS", PROCESS_ALL_ACCESS),
+            ] {
+                let h = OpenProcess(access, 0, ext_pid);
+                let err = GetLastError();
+                if !h.is_null() {
+                    CloseHandle(h);
+                    panic!("{label} OpenProcess on external pid unexpectedly succeeded");
+                }
+                assert_eq!(err, ERROR_ACCESS_DENIED, "{label}: expected ACCESS_DENIED, got {err}");
+            }
+
+            // Full access on self must still work.
+            let me = OpenProcess(PROCESS_ALL_ACCESS, 0, GetCurrentProcessId());
+            assert!(!me.is_null(), "self OpenProcess(ALL_ACCESS) failed");
+            CloseHandle(me);
+        }
+        println!("proc-guard ok");
+        return;
+    }
+
+    let mut sleeper = Command::new("cmd")
+        .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+        .spawn()
+        .expect("spawn external sleeper");
+    let ext_pid = sleeper.id();
+
+    let base = std::env::temp_dir().join(format!("sbx-adv-proc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let home = base.join("boxes");
+    let me = std::env::current_exe().unwrap();
+    let run = Command::new(sbx_exe())
+        .args(["run", "procguard", me.to_str().unwrap(), "blocks_external_process_injection_open", "--exact", "--nocapture"])
+        .env("SBX_HOME", &home)
+        .env("SBX_ADV_EXT_PID", ext_pid.to_string())
+        .output()
+        .unwrap();
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("proc-guard ok"), "proc-guard failed:\n{out}");
+    cleanup_box("procguard", &home, &base);
+}

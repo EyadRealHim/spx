@@ -10,6 +10,7 @@ mod listing;
 mod nt;
 mod process;
 mod registry;
+mod security;
 
 use sbx_core::config::{BoxConfig, CONFIG_FILE};
 use sbx_core::BoxLayout;
@@ -92,6 +93,7 @@ unsafe fn attach(module: HINSTANCE) -> Result<(), String> {
     listing::install()?;
     registry::install()?;
     process::install()?;
+    security::install()?;
     minhook::MinHook::enable_all_hooks().map_err(|e| format!("enable hooks: {e:?}"))
 }
 
