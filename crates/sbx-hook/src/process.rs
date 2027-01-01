@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, ERROR_ACCESS_DENIED, HANDLE};
 use windows_sys::Win32::Security::{
-    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsTokenRestricted,
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
     TokenIntegrityLevel, TokenIsAppContainer, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::SystemServices::SECURITY_MANDATORY_MEDIUM_RID;
@@ -115,9 +115,9 @@ unsafe extern "system" fn create_process(
     ok
 }
 
-/// Is the process already restricted by Windows (below medium integrity,
-/// restricted token, or AppContainer)? If so, Windows restricts its writes
-/// and injecting `sbx_hook.dll` breaks Chromium's own sandbox init.
+/// Is the process already restricted by Windows (below medium integrity or
+/// AppContainer)? A bare restricted token is intentionally NOT skipped because
+/// a boxed program can create a minimally-restricted token to bypass hooks.
 /// If the token cannot be read, fail closed and return `None`.
 unsafe fn sandbox_reason(process: HANDLE, passed_token: HANDLE) -> Option<&'static str> {
     let mut token: HANDLE = std::ptr::null_mut();
@@ -153,11 +153,7 @@ unsafe fn token_sandbox_reason(token: HANDLE) -> Option<&'static str> {
             return Some("low IL");
         }
     }
-    // 2. Restricted token (e.g. Chromium renderer/utility sandbox).
-    if IsTokenRestricted(token) != 0 {
-        return Some("restricted token");
-    }
-    // 3. AppContainer / LPAC sandbox.
+    // 2. AppContainer / LPAC sandbox.
     let mut app_container: u32 = 0;
     let mut ac_len = 0;
     if GetTokenInformation(

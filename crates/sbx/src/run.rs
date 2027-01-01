@@ -398,8 +398,8 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
                     .map_err(str::to_string)
                     .and_then(|()| lower_process_to_low_il(process.hProcess))
             } else {
-                let _ = sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref());
-                Ok(())
+                sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref())
+                    .map_err(str::to_string)
             }
         } else {
             sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref()).map_err(str::to_string)

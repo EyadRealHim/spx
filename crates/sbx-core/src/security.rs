@@ -91,11 +91,8 @@ pub const BLOCKED_IPC_PIPES: &[&str] = &[
 ];
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
 }
 
 /// Returns `true` if `path` refers to the AFD socket device (`\Device\Afd`).
@@ -317,5 +314,20 @@ mod tests {
         assert!(!is_network_device(r"\Device\AfdOther"));
         assert!(!is_network_device(r"\Device\TcpCustom"));
         assert!(!is_network_device(r"\??\C:\Windows\System32\nsi.dll"));
+    }
+
+    #[test]
+    fn strip_prefix_ci_handles_unicode_safely() {
+        // Multi-byte UTF-8 characters sitting right across ASCII prefix boundaries
+        // must never panic.
+        assert_eq!(strip_prefix_ci(r"C:\aملف.txt", r"\Device\NamedPipe\"), None);
+        assert_eq!(strip_prefix_ci(r"\Device\Afd日本語", r"\Device\Afd"), Some("日本語"));
+        assert!(!is_blocked_ipc_pipe(r"\??\C:\aملف.txt"));
+        assert!(!is_blocked_ipc_pipe(r"\??\C:\日本語テスト.txt"));
+        assert!(!is_network_device(r"\??\C:\aملف.txt"));
+        assert!(!is_network_device(r"\Device\日本語"));
+        assert!(is_network_device(r"\Device\Afd\日本語"));
+        assert!(strip_prefix_ci("ا", "ab").is_none());
+        assert!(strip_prefix_ci("日", "ab").is_none());
     }
 }

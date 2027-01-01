@@ -122,6 +122,23 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
 }
 
+fn is_safe_dos_device(s: &str) -> bool {
+    let trimmed = s.trim_end_matches(['\\', ' ', '.']);
+    if [r"PIPE\", r"Mailslot\"].iter().any(|p| strip_prefix_ci(s, p).is_some()) {
+        return true;
+    }
+    if ["NUL", "CON", "CONIN$", "CONOUT$", "AUX", "PRN"]
+        .iter()
+        .any(|d| trimmed.eq_ignore_ascii_case(d))
+    {
+        return true;
+    }
+    if let Some(rest) = strip_prefix_ci(trimmed, "COM").or_else(|| strip_prefix_ci(trimmed, "LPT")) {
+        return rest.len() == 1 && matches!(rest.as_bytes()[0], b'1'..=b'9');
+    }
+    false
+}
+
 /// Classify an NT path such as `\??\C:\dir\file`.
 pub fn classify(path: &str) -> NtTarget {
     let dos =
@@ -152,16 +169,23 @@ pub fn classify(path: &str) -> NtTarget {
     {
         return NtTarget::RawVolume;
     }
+    // Explicitly allow safe non-filesystem DOS devices (pipes, mailslots, console/null/serial/lpt).
+    if is_safe_dos_device(s) {
+        return NtTarget::Other;
+    }
     let b = s.as_bytes();
     if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
-        return NtTarget::Other;
+        // Any unrecognized alias under \??\, \\?\, \DosDevices\, or \GLOBAL??\
+        // (such as BootPartition, Harddisk0Partition3, SystemPartition, etc.)
+        // is treated as raw volume so writes are refused.
+        return NtTarget::RawVolume;
     }
     let drive = b[0] as char;
     let tail = &s[2..];
     if tail.is_empty() {
         return NtTarget::RawVolume; // `C:` with no backslash is the volume itself
     }
-    let Some(tail) = tail.strip_prefix('\\') else { return NtTarget::Other };
+    let Some(tail) = tail.strip_prefix('\\') else { return NtTarget::RawVolume };
 
     let mut parts: Vec<&str> = tail.split('\\').filter(|p| !p.is_empty() && *p != ".").collect();
     let mut stream = String::new();
@@ -465,6 +489,30 @@ mod tests {
         }
         assert!(!may_create(FILE_OPEN));
         assert!(!may_create(FILE_OVERWRITE));
+    }
+
+    #[test]
+    fn blocks_unrecognized_dos_device_aliases() {
+        for raw in [
+            r"\\?\BootPartition\Windows\Temp\x.txt",
+            r"\\?\Harddisk0Partition3\Users\Public\x.txt",
+            r"\??\SystemPartition\evil.bin",
+            r"\GLOBAL??\HarddiskVolumeShadowCopy1\secret.txt",
+            r"\\?\C:relative.txt",
+        ] {
+            assert_eq!(classify(raw), NtTarget::RawVolume, "expected RawVolume for {raw}");
+        }
+        // Standard non-filesystem DOS devices stay allowed as `Other`.
+        for safe in [
+            r"\??\NUL",
+            r"\??\CON",
+            r"\??\COM1",
+            r"\??\LPT1",
+            r"\??\PIPE\mojo.123",
+            r"\??\Mailslot\test",
+        ] {
+            assert_eq!(classify(safe), NtTarget::Other, "expected Other for {safe}");
+        }
     }
 
     #[test]
