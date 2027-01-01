@@ -7,7 +7,9 @@ use sbx_core::config::FilePolicy;
 use sbx_core::{classify, InBox, NtTarget, VPath};
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows_sys::Win32::Storage::FileSystem::{
     CopyFileW, FindClose, FindFirstFileW, GetFileType, GetFinalPathNameByHandleW, GetLongPathNameW,
     FILE_TYPE_DISK, WIN32_FIND_DATAW,
@@ -206,6 +208,32 @@ unsafe fn copy_tree(v: &VPath, depth: u32) -> Result<(), Status> {
 
 // ---- deciding where an open should go ---------------------------------------
 
+type QueryObject = unsafe extern "system" fn(HANDLE, u32, *mut u8, u32, *mut u32) -> Status;
+
+/// Is `handle` a file or device? Anything else, such as an object directory,
+/// would let a relative name reach any file. `false` if it cannot be told.
+unsafe fn is_file_object(handle: HANDLE) -> bool {
+    const OBJECT_TYPE_INFORMATION: u32 = 2;
+    static QUERY_OBJECT: OnceLock<Option<QueryObject>> = OnceLock::new();
+    let query = QUERY_OBJECT.get_or_init(|| {
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        let address = GetProcAddress(ntdll, c"NtQueryObject".as_ptr().cast())?;
+        Some(std::mem::transmute::<_, QueryObject>(address))
+    });
+    let Some(query) = query else { return false };
+    // Starts with the type name. u64 storage keeps it aligned.
+    let mut buffer = [0u64; 128];
+    let mut needed = 0;
+    let status = query(
+        handle,
+        OBJECT_TYPE_INFORMATION,
+        buffer.as_mut_ptr().cast(),
+        std::mem::size_of_val(&buffer) as u32,
+        &mut needed,
+    );
+    status >= 0 && nt::read_unicode(buffer.as_ptr().cast()) == "File"
+}
+
 /// The full NT path of an open handle, if it is a file or folder.
 /// `Err` means it is one but its path cannot be determined.
 pub unsafe fn handle_path(handle: HANDLE) -> Result<Option<String>, ()> {
@@ -250,6 +278,10 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
     let relative = !(*oa).root_directory.is_null();
     if options & flags::FILE_OPEN_BY_FILE_ID != 0 {
         return if write { Plan::Fail(nt::ACCESS_DENIED) } else { Plan::AsIs };
+    }
+    // Refuse reads too, or `block` rules could be read around.
+    if relative && !is_file_object((*oa).root_directory) {
+        return Plan::Fail(nt::ACCESS_DENIED);
     }
     let full = if relative {
         match handle_path((*oa).root_directory) {

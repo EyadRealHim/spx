@@ -75,7 +75,8 @@ pub enum NtTarget {
     Drive(VPath),
     /// A network share. Writes are refused.
     Network,
-    /// A volume or disk opened directly. Writes are refused.
+    /// A volume or disk opened directly, or a name that is not recognised.
+    /// Writes are refused.
     RawVolume,
     /// A path with `.` or `..` components, which could escape the box.
     Invalid,
@@ -139,6 +140,35 @@ fn is_safe_dos_device(s: &str) -> bool {
     false
 }
 
+/// Native device names that cannot lead to a file on a volume. Network devices
+/// are listed so that `network = allow` works; blocking them is done elsewhere.
+const SAFE_NT_DEVICES: &[&str] = &[
+    r"\Device\NamedPipe",
+    r"\Device\Mailslot",
+    r"\Device\Null",
+    r"\Device\ConDrv",
+    r"\Device\KsecDD",
+    r"\Device\CNG",
+    r"\Device\DeviceApi",
+    r"\Device\Afd",
+    r"\Device\Tcp",
+    r"\Device\Tcp6",
+    r"\Device\Udp",
+    r"\Device\Udp6",
+    r"\Device\RawIp",
+    r"\Device\RawIp6",
+    r"\Device\Nsi",
+    r"\Device\Ip",
+    r"\Device\Ip6",
+    r"\Device\NetBT_Tcpip",
+];
+
+fn is_safe_nt_device(path: &str) -> bool {
+    SAFE_NT_DEVICES.iter().any(|device| {
+        strip_prefix_ci(path, device).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+    })
+}
+
 /// Classify an NT path such as `\??\C:\dir\file`.
 pub fn classify(path: &str) -> NtTarget {
     let dos =
@@ -149,23 +179,9 @@ pub fn classify(path: &str) -> NtTarget {
         {
             return NtTarget::Network;
         }
-        // `\SystemRoot` is another name for the Windows folder, and
-        // `\Device\BootDevice` / `BootPartition` / `SystemPartition` / `Harddisk`
-        // / `Volume` alias real volumes through the native API.
-        if [
-            r"\Device\Harddisk",
-            r"\Device\BootDevice",
-            r"\Device\BootPartition",
-            r"\Device\SystemPartition",
-            r"\Device\Volume",
-            r"\SystemRoot",
-        ]
-        .iter()
-        .any(|p| strip_prefix_ci(path, p).is_some())
-        {
-            return NtTarget::RawVolume;
-        }
-        return NtTarget::Other;
+        // Outside `\??\` many names lead to a volume (`\Device\BootDevice`,
+        // `\SystemRoot`, `\Sessions\...` links), so only known devices pass.
+        return if is_safe_nt_device(path) { NtTarget::Other } else { NtTarget::RawVolume };
     };
     while let Some(t) = strip_prefix_ci(s, r"Global\") {
         s = t;
@@ -513,6 +529,9 @@ mod tests {
             r"\Device\BootPartition\Windows\Temp\x.txt",
             r"\Device\SystemPartition\evil.bin",
             r"\Device\Volume{1234}\secret.txt",
+            r"\Sessions\0\DosDevices\00000000-0001\Global\C:\x.txt",
+            r"\Device\NamedPipeEvil\x",
+            r"\UnknownDirectory\x",
             r"\??\COM",
             r"\??\COM1a",
         ] {
@@ -529,6 +548,10 @@ mod tests {
             r"\??\LPT10",
             r"\??\PIPE\mojo.123",
             r"\??\Mailslot\test",
+            r"\Device\NamedPipe\mojo.123",
+            r"\Device\Afd\Endpoint",
+            r"\device\condrv\Server",
+            r"\Device\KsecDD",
         ] {
             assert_eq!(classify(safe), NtTarget::Other, "expected Other for {safe}");
         }
