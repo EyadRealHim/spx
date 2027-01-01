@@ -2,9 +2,7 @@
 
 use crate::nt::{self, ObjectAttributes, Original, Status};
 use crate::Guard;
-use sbx_core::security::{
-    is_dangerous_thread_access, should_block_open_process, should_block_open_thread,
-};
+use sbx_core::security::{is_dangerous_thread_access, should_block_open_process, should_block_open_thread};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetProcessIdOfThread};
 

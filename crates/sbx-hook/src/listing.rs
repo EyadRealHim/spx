@@ -3,8 +3,8 @@
 use crate::files::{handle_vpath, is_hidden};
 use crate::nt::{self, IoStatusBlock, Original, Status, UnicodeString};
 use crate::{state, Guard};
-use sbx_core::dirinfo::{self, Record};
 use sbx_core::config::FilePolicy;
+use sbx_core::dirinfo::{self, Record};
 use sbx_core::{InBox, VPath};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -146,9 +146,7 @@ fn differs(v: &VPath, inside: &InBox) -> bool {
     }
     let marker = layout.whiteout(v);
     let markers = marker.trim_end_matches(sbx_core::WHITEOUT_SUFFIX);
-    Path::new(&layout.shadow(v)).is_dir()
-        || Path::new(markers).is_dir()
-        || state().config.may_block_in(v)
+    Path::new(&layout.shadow(v)).is_dir() || Path::new(markers).is_dir() || state().config.may_block_in(v)
 }
 
 /// `None` means "not ours, call the original".

@@ -2,18 +2,18 @@
 
 use crate::nt::{self, IoStatusBlock, ObjectAttributes, Original, Redirected, Status};
 use crate::{listing, state, Guard};
-use sbx_core::nt::{self as flags, may_create, wants_write};
 use sbx_core::config::FilePolicy;
+use sbx_core::nt::{self as flags, may_create, wants_write};
 use sbx_core::{classify, InBox, NtTarget, VPath};
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows_sys::Win32::Storage::FileSystem::{
     CopyFileW, FindClose, FindFirstFileW, GetFileType, GetFinalPathNameByHandleW, GetLongPathNameW,
     FILE_TYPE_DISK, WIN32_FIND_DATAW,
 };
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
 type CreateFile = unsafe extern "system" fn(
     *mut HANDLE,
@@ -153,9 +153,8 @@ unsafe fn normalize_short_name(v: VPath) -> VPath {
                 .or_else(|| find_long_component(&cur.win32(), part))
                 .or_else(|| {
                     let cand = cur.child(part);
-                    long_path(&cand.win32()).and_then(|long| {
-                        long.rsplit_once('\\').map(|(_, leaf)| leaf.to_string())
-                    })
+                    long_path(&cand.win32())
+                        .and_then(|long| long.rsplit_once('\\').map(|(_, leaf)| leaf.to_string()))
                 })
                 .unwrap_or_else(|| part.to_string())
         } else {
@@ -218,7 +217,7 @@ unsafe fn is_file_object(handle: HANDLE) -> bool {
     let query = QUERY_OBJECT.get_or_init(|| {
         let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
         let address = GetProcAddress(ntdll, c"NtQueryObject".as_ptr().cast())?;
-        Some(std::mem::transmute::<_, QueryObject>(address))
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryObject>(address))
     });
     let Some(query) = query else { return false };
     // Starts with the type name. u64 storage keeps it aligned.
@@ -281,6 +280,7 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
     }
     // Refuse reads too, or `block` rules could be read around.
     if relative && !is_file_object((*oa).root_directory) {
+        crate::log_refusal("non-file-root", &name);
         return Plan::Fail(nt::ACCESS_DENIED);
     }
     let full = if relative {
@@ -297,16 +297,21 @@ unsafe fn plan(oa: *const ObjectAttributes, access: u32, disposition: u32, optio
     };
 
     if sbx_core::security::is_blocked_ipc_pipe(&full) {
+        crate::log_refusal("ipc-pipe", &full);
         return Plan::Fail(nt::ACCESS_DENIED);
     }
     if state().config.block_network && sbx_core::security::is_network_device(&full) {
+        crate::log_refusal("network-device", &full);
         return Plan::Fail(nt::ACCESS_DENIED);
     }
 
     let v = match classify(&full) {
         NtTarget::Drive(v) => v,
         NtTarget::Network if state().config.block_network => return Plan::Fail(nt::ACCESS_DENIED),
-        NtTarget::Network | NtTarget::RawVolume if write => return Plan::Fail(nt::ACCESS_DENIED),
+        NtTarget::Network | NtTarget::RawVolume if write => {
+            crate::log_refusal("raw-or-network-write", &full);
+            return Plan::Fail(nt::ACCESS_DENIED);
+        }
         NtTarget::Invalid => return Plan::Fail(nt::NAME_INVALID),
         _ => return Plan::AsIs,
     };
@@ -603,7 +608,11 @@ unsafe fn rename(
     let out = buffer.as_mut_ptr().cast::<u8>();
     std::ptr::copy_nonoverlapping(info, out, 4);
     std::ptr::write_unaligned(out.add(abi.name_length_offset).cast::<u32>(), (new_name.len() * 2) as u32);
-    std::ptr::copy_nonoverlapping(new_name.as_ptr().cast::<u8>(), out.add(abi.name_offset), new_name.len() * 2);
+    std::ptr::copy_nonoverlapping(
+        new_name.as_ptr().cast::<u8>(),
+        out.add(abi.name_offset),
+        new_name.len() * 2,
+    );
     let status = SET_INFORMATION.get()(handle, iosb, out, bytes.max(abi.name_offset + 4) as u32, class);
     if status >= 0 && !same {
         if host_exists(&source) {

@@ -3,7 +3,10 @@
 
 use crate::pe::{self, Arch};
 use std::ffi::c_void;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_BAD_LENGTH, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
@@ -14,8 +17,12 @@ use windows_sys::Win32::System::Memory::{
     VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateRemoteThread, GetExitCodeThread, GetProcessId, IsWow64Process, WaitForSingleObject,
+    CreateProcessW, CreateRemoteThread, GetExitCodeThread, GetProcessId, IsWow64Process, TerminateProcess,
+    WaitForSingleObject, PROCESS_INFORMATION, STARTUPINFOW,
 };
+
+const ERROR_PARTIAL_COPY: u32 = 299;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Detect the target process's architecture (`X64` or `X86`).
 ///
@@ -93,11 +100,64 @@ unsafe fn load_cross_arch(
     if pid == 0 {
         return Err("could not read target process ID");
     }
-    let base = find_remote_module_base(pid, "kernel32.dll", target)?;
-    let rva = resolve_remote_export_rva(process, base, target, "LoadLibraryW")?;
-    let addr = base.checked_add(rva as usize).ok_or("LoadLibraryW address overflow")?;
+    let addr = match find_remote_module_base(pid, "kernel32.dll", target) {
+        Ok(base) => {
+            let rva = resolve_remote_export_rva(process, base, target, "LoadLibraryW")?;
+            base.checked_add(rva as usize).ok_or("LoadLibraryW address overflow")?
+        }
+        Err((ERROR_PARTIAL_COPY, _)) if target == Arch::X86 => cached_wow64_load_library()?,
+        Err((_, msg)) => return Err(msg),
+    };
     let start: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(addr);
     write_and_run_loader(process, remote, dll, bytes, start)
+}
+
+/// Resolve 32-bit `kernel32.dll!LoadLibraryW` once per process using a brief
+/// hidden `SysWOW64\cmd.exe` probe. Windows KnownDlls maps 32-bit `kernel32.dll`
+/// at the same base address across all WoW64 processes for the current boot, so
+/// the real target never needs to be resumed unhooked.
+unsafe fn cached_wow64_load_library() -> Result<usize, &'static str> {
+    static ADDR: OnceLock<Result<usize, &'static str>> = OnceLock::new();
+    *ADDR.get_or_init(|| probe_wow64_load_library())
+}
+
+unsafe fn probe_wow64_load_library() -> Result<usize, &'static str> {
+    let mut cmd: Vec<u16> =
+        "C:\\Windows\\SysWOW64\\cmd.exe /c ping -n 2 127.0.0.1 >nul\0".encode_utf16().collect();
+    let mut si: STARTUPINFOW = std::mem::zeroed();
+    si.cb = size_of::<STARTUPINFOW>() as u32;
+    let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+    if CreateProcessW(
+        std::ptr::null(),
+        cmd.as_mut_ptr(),
+        std::ptr::null(),
+        std::ptr::null(),
+        0,
+        CREATE_NO_WINDOW,
+        std::ptr::null(),
+        std::ptr::null(),
+        &si,
+        &mut pi,
+    ) == 0
+    {
+        return Err("could not launch WoW64 probe process");
+    }
+    let mut result = Err("could not resolve 32-bit kernel32.dll!LoadLibraryW");
+    for _ in 0..50 {
+        if let Ok(base) = find_remote_module_base(pi.dwProcessId, "kernel32.dll", Arch::X86) {
+            if let Ok(rva) = resolve_remote_export_rva(pi.hProcess, base, Arch::X86, "LoadLibraryW") {
+                if let Some(addr) = base.checked_add(rva as usize) {
+                    result = Ok(addr);
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    TerminateProcess(pi.hProcess, 0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    result
 }
 
 unsafe fn write_and_run_loader(
@@ -127,11 +187,27 @@ unsafe fn write_and_run_loader(
     }
 }
 
-unsafe fn find_remote_module_base(pid: u32, wanted: &str, target: Arch) -> Result<usize, &'static str> {
+unsafe fn find_remote_module_base(
+    pid: u32,
+    wanted: &str,
+    target: Arch,
+) -> Result<usize, (u32, &'static str)> {
     let flags = TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32;
-    let snapshot = CreateToolhelp32Snapshot(flags, pid);
+    let mut snapshot = INVALID_HANDLE_VALUE;
+    let mut last_err = 0u32;
+    for _ in 0..20 {
+        snapshot = CreateToolhelp32Snapshot(flags, pid);
+        if snapshot != INVALID_HANDLE_VALUE {
+            break;
+        }
+        last_err = GetLastError();
+        if last_err != ERROR_BAD_LENGTH {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     if snapshot == INVALID_HANDLE_VALUE {
-        return Err("could not enumerate modules in the target process");
+        return Err((last_err, "could not enumerate modules in the target process"));
     }
     let mut entry: MODULEENTRY32W = std::mem::zeroed();
     entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
@@ -154,7 +230,7 @@ unsafe fn find_remote_module_base(pid: u32, wanted: &str, target: Arch) -> Resul
         more = Module32NextW(snapshot, &mut entry);
     }
     CloseHandle(snapshot);
-    found.ok_or("could not locate target kernel32.dll base address")
+    found.ok_or((0, "could not locate target kernel32.dll base address"))
 }
 
 unsafe fn resolve_remote_export_rva(
@@ -182,9 +258,8 @@ unsafe fn resolve_remote_export_rva(
     if arch != expected_arch {
         return Err("target module architecture mismatch");
     }
-    let export_addr = module_base
-        .checked_add(export_dir.rva as usize)
-        .ok_or("target export directory address overflow")?;
+    let export_addr =
+        module_base.checked_add(export_dir.rva as usize).ok_or("target export directory address overflow")?;
     let mut section = vec![0u8; export_dir.size as usize];
     let mut sec_read = 0usize;
     if ReadProcessMemory(

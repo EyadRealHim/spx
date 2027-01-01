@@ -11,18 +11,12 @@ fn sbx_exe() -> PathBuf {
 }
 
 fn cleanup_box(name: &str, home: &Path, base: &Path) {
-    let _ = Command::new(sbx_exe())
-        .args(["delete", name])
-        .env("SBX_HOME", home)
-        .output();
+    let _ = Command::new(sbx_exe()).args(["delete", name]).env("SBX_HOME", home).output();
     let _ = fs::remove_dir_all(base);
 }
 
 fn find_7z() -> Option<PathBuf> {
-    for p in [
-        r"C:\Program Files\7-Zip\7z.exe",
-        r"C:\Program Files (x86)\7-Zip\7z.exe",
-    ] {
+    for p in [r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe"] {
         let pb = PathBuf::from(p);
         if pb.exists() {
             return Some(pb);
@@ -33,12 +27,7 @@ fn find_7z() -> Option<PathBuf> {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .and_then(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .next()
-                .map(|s| PathBuf::from(s.trim()))
-        })
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|s| PathBuf::from(s.trim())))
         .filter(|p| p.exists())
 }
 
@@ -63,31 +52,53 @@ fn windows_tar_archive_extract_round_trip_isolated() {
 
     // Create archive inside the box.
     let c = sbx(&[
-        "run", "p22tar",
+        "run",
+        "p22tar",
         tar.to_str().unwrap(),
-        "-cf", archive.to_str().unwrap(),
-        "-C", src.to_str().unwrap(),
+        "-cf",
+        archive.to_str().unwrap(),
+        "-C",
+        src.to_str().unwrap(),
         "alpha.txt",
         "nested",
     ]);
-    assert!(c.status.success(), "tar create failed: {}{}", String::from_utf8_lossy(&c.stdout), String::from_utf8_lossy(&c.stderr));
+    assert!(
+        c.status.success(),
+        "tar create failed: {}{}",
+        String::from_utf8_lossy(&c.stdout),
+        String::from_utf8_lossy(&c.stderr)
+    );
     assert!(!archive.exists(), "tar archive leaked onto real host disk");
 
     // Extract archive inside the same box into host dst folder.
     let x = sbx(&[
-        "run", "p22tar",
+        "run",
+        "p22tar",
         tar.to_str().unwrap(),
-        "-xf", archive.to_str().unwrap(),
-        "-C", dst.to_str().unwrap(),
+        "-xf",
+        archive.to_str().unwrap(),
+        "-C",
+        dst.to_str().unwrap(),
     ]);
-    assert!(x.status.success(), "tar extract failed: {}{}", String::from_utf8_lossy(&x.stdout), String::from_utf8_lossy(&x.stderr));
+    assert!(
+        x.status.success(),
+        "tar extract failed: {}{}",
+        String::from_utf8_lossy(&x.stdout),
+        String::from_utf8_lossy(&x.stderr)
+    );
     assert!(!dst.join("alpha.txt").exists(), "extracted alpha.txt leaked to host");
     assert!(!dst.join(r"nested\beta.txt").exists(), "extracted nested\\beta.txt leaked to host");
 
     // Recover extracted file from box and verify exact content.
     let rec = base.join("recovered_beta.txt");
-    let r = sbx(&["recover", "p22tar", dst.join(r"nested\beta.txt").to_str().unwrap(), rec.to_str().unwrap()]);
-    assert!(r.status.success(), "recover failed: {}{}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+    let r =
+        sbx(&["recover", "p22tar", dst.join(r"nested\beta.txt").to_str().unwrap(), rec.to_str().unwrap()]);
+    assert!(
+        r.status.success(),
+        "recover failed: {}{}",
+        String::from_utf8_lossy(&r.stdout),
+        String::from_utf8_lossy(&r.stderr)
+    );
     assert_eq!(fs::read_to_string(&rec).unwrap(), "hello-tar-beta");
 
     cleanup_box("p22tar", &home, &base);
@@ -116,7 +127,14 @@ fn powershell_script_file_and_registry_workflow_boxed() {
     );
 
     let run = Command::new(sbx_exe())
-        .args(["run", "p22ps", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoProfile", "-Command", &script])
+        .args([
+            "run",
+            "p22ps",
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "-NoProfile",
+            "-Command",
+            &script,
+        ])
         .env("SBX_HOME", &home)
         .output()
         .unwrap();
@@ -145,7 +163,17 @@ fn simulated_installer_tree_and_uninstall_isolated() {
         let _ = fs::remove_dir_all(app.join("temp"));
 
         let ok = Command::new("reg")
-            .args(["add", r"HKCU\Software\sbx-p22-installer", "/v", "InstallDir", "/t", "REG_SZ", "/d", app.to_str().unwrap(), "/f"])
+            .args([
+                "add",
+                r"HKCU\Software\sbx-p22-installer",
+                "/v",
+                "InstallDir",
+                "/t",
+                "REG_SZ",
+                "/d",
+                app.to_str().unwrap(),
+                "/f",
+            ])
             .status()
             .unwrap();
         assert!(ok.success());
@@ -162,7 +190,14 @@ fn simulated_installer_tree_and_uninstall_isolated() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "p22inst", me.to_str().unwrap(), "simulated_installer_tree_and_uninstall_isolated", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "p22inst",
+            me.to_str().unwrap(),
+            "simulated_installer_tree_and_uninstall_isolated",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_P22_INSTALL", &host)
         .output()
@@ -180,7 +215,10 @@ fn simulated_installer_tree_and_uninstall_isolated() {
     // Status should see the registry shadow.
     let st = Command::new(sbx_exe()).args(["status", "p22inst"]).env("SBX_HOME", &home).output().unwrap();
     let st_out = String::from_utf8_lossy(&st.stdout);
-    assert!(st.status.success() && st_out.contains("registry shadow: present"), "unexpected status:\n{st_out}");
+    assert!(
+        st.status.success() && st_out.contains("registry shadow: present"),
+        "unexpected status:\n{st_out}"
+    );
 
     // Delete box ("uninstall") and confirm shadow registry key is cleaned up.
     cleanup_box("p22inst", &home, &base);
@@ -205,13 +243,31 @@ fn seven_zip_if_installed_archives_and_extracts_isolated() {
 
     let sbx = |args: &[&str]| Command::new(sbx_exe()).args(args).env("SBX_HOME", &home).output().unwrap();
 
-    let a = sbx(&["run", "p22_7z", seven_z.to_str().unwrap(), "a", archive.to_str().unwrap(), src.join("doc.txt").to_str().unwrap()]);
-    assert!(a.status.success(), "7z add failed: {}{}", String::from_utf8_lossy(&a.stdout), String::from_utf8_lossy(&a.stderr));
+    let a = sbx(&[
+        "run",
+        "p22_7z",
+        seven_z.to_str().unwrap(),
+        "a",
+        archive.to_str().unwrap(),
+        src.join("doc.txt").to_str().unwrap(),
+    ]);
+    assert!(
+        a.status.success(),
+        "7z add failed: {}{}",
+        String::from_utf8_lossy(&a.stdout),
+        String::from_utf8_lossy(&a.stderr)
+    );
     assert!(!archive.exists(), "7z archive leaked to real host disk");
 
     let out_flag = format!("-o{}", dst.display());
-    let x = sbx(&["run", "p22_7z", seven_z.to_str().unwrap(), "x", "-y", &out_flag, archive.to_str().unwrap()]);
-    assert!(x.status.success(), "7z extract failed: {}{}", String::from_utf8_lossy(&x.stdout), String::from_utf8_lossy(&x.stderr));
+    let x =
+        sbx(&["run", "p22_7z", seven_z.to_str().unwrap(), "x", "-y", &out_flag, archive.to_str().unwrap()]);
+    assert!(
+        x.status.success(),
+        "7z extract failed: {}{}",
+        String::from_utf8_lossy(&x.stdout),
+        String::from_utf8_lossy(&x.stderr)
+    );
     assert!(!dst.join("doc.txt").exists(), "7z extracted doc.txt leaked to real host disk");
 
     let rec = base.join("recovered_doc.txt");

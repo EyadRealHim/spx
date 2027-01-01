@@ -36,6 +36,20 @@ type QueryValue =
     unsafe extern "system" fn(HANDLE, *const UnicodeString, u32, *mut c_void, u32, *mut u32) -> Status;
 type DeleteKey = unsafe extern "system" fn(HANDLE) -> Status;
 type KeyName = unsafe extern "system" fn(HANDLE, *const UnicodeString) -> Status;
+type CreateKeyTransacted = unsafe extern "system" fn(
+    *mut HANDLE,
+    u32,
+    *const ObjectAttributes,
+    u32,
+    *const UnicodeString,
+    u32,
+    HANDLE,
+    *mut u32,
+) -> Status;
+type OpenKeyTransacted =
+    unsafe extern "system" fn(*mut HANDLE, u32, *const ObjectAttributes, HANDLE) -> Status;
+type OpenKeyTransactedEx =
+    unsafe extern "system" fn(*mut HANDLE, u32, *const ObjectAttributes, u32, HANDLE) -> Status;
 
 static CREATE_KEY: Original<CreateKey> = Original::empty();
 static OPEN_KEY: Original<OpenKey> = Original::empty();
@@ -45,6 +59,9 @@ static QUERY_VALUE: Original<QueryValue> = Original::empty();
 static DELETE_KEY: Original<DeleteKey> = Original::empty();
 static DELETE_VALUE: Original<KeyName> = Original::empty();
 static RENAME_KEY: Original<KeyName> = Original::empty();
+static CREATE_KEY_TX: Original<CreateKeyTransacted> = Original::empty();
+static OPEN_KEY_TX: Original<OpenKeyTransacted> = Original::empty();
+static OPEN_KEY_TX_EX: Original<OpenKeyTransactedEx> = Original::empty();
 
 static REG_LAYOUT: OnceLock<Option<RegLayout>> = OnceLock::new();
 static QUERY_KEY_FN: OnceLock<Option<QueryKey>> = OnceLock::new();
@@ -57,6 +74,9 @@ pub unsafe fn install() -> Result<(), String> {
     QUERY_VALUE.hook("ntdll.dll", "NtQueryValueKey", query_value)?;
     DELETE_KEY.hook("ntdll.dll", "NtDeleteKey", delete_key)?;
     DELETE_VALUE.hook("ntdll.dll", "NtDeleteValueKey", delete_value)?;
+    let _ = CREATE_KEY_TX.hook("ntdll.dll", "NtCreateKeyTransacted", create_key_transacted);
+    let _ = OPEN_KEY_TX.hook("ntdll.dll", "NtOpenKeyTransacted", open_key_transacted);
+    let _ = OPEN_KEY_TX_EX.hook("ntdll.dll", "NtOpenKeyTransactedEx", open_key_transacted_ex);
     RENAME_KEY.hook("ntdll.dll", "NtRenameKey", rename_key)
 }
 
@@ -64,7 +84,7 @@ unsafe fn query_key_fn() -> Option<QueryKey> {
     *QUERY_KEY_FN.get_or_init(|| {
         let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
         let addr = GetProcAddress(ntdll, c"NtQueryKey".as_ptr().cast())?;
-        Some(std::mem::transmute::<_, QueryKey>(addr))
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryKey>(addr))
     })
 }
 
@@ -121,10 +141,8 @@ unsafe fn key_path(handle: HANDLE) -> Option<String> {
     if 4 + name_bytes > buf.len() {
         return None;
     }
-    let wide: Vec<u16> = buf[4..4 + name_bytes]
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let wide: Vec<u16> =
+        buf[4..4 + name_bytes].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     Some(String::from_utf16_lossy(&wide))
 }
 
@@ -230,15 +248,8 @@ unsafe fn mark_deleted_key(layout: &RegLayout, real: &str) {
     let Some(redir) = Redirected::new(&base, &marker) else { return };
     let mut h: HANDLE = std::ptr::null_mut();
     let mut disp = 0u32;
-    let status = CREATE_KEY.get()(
-        &mut h,
-        0x0002_0019 | 0x0004,
-        &redir.attributes,
-        0,
-        std::ptr::null(),
-        0,
-        &mut disp,
-    );
+    let status =
+        CREATE_KEY.get()(&mut h, 0x0002_0019 | 0x0004, &redir.attributes, 0, std::ptr::null(), 0, &mut disp);
     if status >= 0 && !h.is_null() {
         CloseHandle(h);
     }
@@ -373,11 +384,7 @@ unsafe fn open_key_with(
     }
 }
 
-unsafe extern "system" fn open_key(
-    handle: *mut HANDLE,
-    access: u32,
-    oa: *const ObjectAttributes,
-) -> Status {
+unsafe extern "system" fn open_key(handle: *mut HANDLE, access: u32, oa: *const ObjectAttributes) -> Status {
     open_key_with(handle, access, oa, None)
 }
 
@@ -465,4 +472,47 @@ unsafe extern "system" fn rename_key(handle: HANDLE, new_name: *const UnicodeStr
         Some(InReg::Mirrored(_)) => RENAME_KEY.get()(handle, new_name),
         _ => nt::ACCESS_DENIED,
     }
+}
+
+// ---- M3.2: refuse transacted registry (TxR) calls fail-closed ----------------
+
+unsafe extern "system" fn create_key_transacted(
+    _handle: *mut HANDLE,
+    _access: u32,
+    _oa: *const ObjectAttributes,
+    _title: u32,
+    _class: *const UnicodeString,
+    _options: u32,
+    _tx: HANDLE,
+    _disposition: *mut u32,
+) -> Status {
+    if let Some(_g) = Guard::enter() {
+        crate::log_refusal("txr-registry", "NtCreateKeyTransacted");
+    }
+    nt::ACCESS_DENIED
+}
+
+unsafe extern "system" fn open_key_transacted(
+    _handle: *mut HANDLE,
+    _access: u32,
+    _oa: *const ObjectAttributes,
+    _tx: HANDLE,
+) -> Status {
+    if let Some(_g) = Guard::enter() {
+        crate::log_refusal("txr-registry", "NtOpenKeyTransacted");
+    }
+    nt::ACCESS_DENIED
+}
+
+unsafe extern "system" fn open_key_transacted_ex(
+    _handle: *mut HANDLE,
+    _access: u32,
+    _oa: *const ObjectAttributes,
+    _options: u32,
+    _tx: HANDLE,
+) -> Status {
+    if let Some(_g) = Guard::enter() {
+        crate::log_refusal("txr-registry", "NtOpenKeyTransactedEx");
+    }
+    nt::ACCESS_DENIED
 }

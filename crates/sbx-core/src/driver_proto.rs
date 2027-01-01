@@ -120,17 +120,15 @@ impl PolicyRequest {
         let disposition = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
         let options = u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
         let path_bytes = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]) as usize;
-        if path_bytes % 2 != 0 || path_bytes / 2 > MAX_PATH_CHARS {
+        if !path_bytes.is_multiple_of(2) || path_bytes / 2 > MAX_PATH_CHARS {
             return Err("invalid request path length");
         }
         let end = REQ_HEADER_LEN.checked_add(path_bytes).ok_or("request path length overflow")?;
         if bytes.len() < end {
             return Err("truncated request path");
         }
-        let units: Vec<u16> = bytes[REQ_HEADER_LEN..end]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
+        let units: Vec<u16> =
+            bytes[REQ_HEADER_LEN..end].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         let path = String::from_utf16_lossy(&units);
         Ok(PolicyRequest { op, pid, desired_access, disposition, options, path })
     }
@@ -190,7 +188,7 @@ impl PolicyResponse {
         }
         let action = FilterAction::from_u8(bytes[6]).ok_or("unknown filter action")?;
         let path_bytes = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-        if path_bytes % 2 != 0 || path_bytes / 2 > MAX_PATH_CHARS {
+        if !path_bytes.is_multiple_of(2) || path_bytes / 2 > MAX_PATH_CHARS {
             return Err("invalid response path length");
         }
         let end = RESP_HEADER_LEN.checked_add(path_bytes).ok_or("response path length overflow")?;
@@ -201,8 +199,10 @@ impl PolicyResponse {
             None
         } else {
             let units: Vec<u16> = bytes[RESP_HEADER_LEN..end]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             Some(String::from_utf16_lossy(&units))
         };
@@ -252,9 +252,10 @@ pub fn evaluate_request(layout: &BoxLayout, config: &BoxConfig, req: &PolicyRequ
                 PolicyResponse::allow()
             };
         }
-        NtTarget::RawVolume | NtTarget::Invalid => {
+        NtTarget::RawVolume => {
             return if is_write { PolicyResponse::deny() } else { PolicyResponse::allow() };
         }
+        NtTarget::Invalid => return PolicyResponse::deny(),
         NtTarget::Other => return PolicyResponse::allow(),
     };
 
@@ -309,10 +310,7 @@ mod tests {
         assert!(PolicyRequest::decode(&bad_op).is_err());
         assert!(PolicyRequest::decode(&encoded[..encoded.len() - 1]).is_err());
 
-        let too_long = PolicyRequest {
-            path: "a".repeat(MAX_PATH_CHARS + 1),
-            ..req
-        };
+        let too_long = PolicyRequest { path: "a".repeat(MAX_PATH_CHARS + 1), ..req };
         assert!(too_long.encode().is_err());
     }
 
@@ -352,41 +350,73 @@ mod tests {
 
         // Normal write redirects to shadow.
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\a.txt")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\a.txt")
+            ),
             PolicyResponse::redirect(r"\??\C:\boxes\demo\drive\C\Temp\a.txt".to_string())
         );
         // Normal read is allowed (copy-on-read check happens in user-mode / driver cache).
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Temp\a.txt")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Temp\a.txt")
+            ),
             PolicyResponse::allow()
         );
         // Block wins on both read and write.
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Secrets\key.pem")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Secrets\key.pem")
+            ),
             PolicyResponse::deny()
         );
         // Passthrough bypasses redirection even on write.
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN, r"\??\C:\Shared\cache.bin")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN, r"\??\C:\Shared\cache.bin")
+            ),
             PolicyResponse::allow()
         );
         // Internal box bookkeeping writes are denied.
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::Delete, 0x0001_0000, nt::FILE_OPEN, r"\??\C:\boxes\demo\sbx_hook.dll")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::Delete, 0x0001_0000, nt::FILE_OPEN, r"\??\C:\boxes\demo\sbx_hook.dll")
+            ),
             PolicyResponse::deny()
         );
         // Network read denied when network = block.
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN, r"\??\UNC\srv\share\f")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::CreateOrOpen, 0x8000_0000, nt::FILE_OPEN, r"\??\UNC\srv\share\f")
+            ),
             PolicyResponse::deny()
         );
         // Raw volume and traversal writes denied.
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN, r"\Device\HarddiskVolume2\x")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::CreateOrOpen, 0x4000_0000, nt::FILE_OPEN, r"\Device\HarddiskVolume2\x")
+            ),
             PolicyResponse::deny()
         );
         assert_eq!(
-            evaluate_request(&layout, &cfg, &make_req(FilterOp::SetInformation, 0, nt::FILE_OPEN, r"\??\C:\a\..\..\b")),
+            evaluate_request(
+                &layout,
+                &cfg,
+                &make_req(FilterOp::SetInformation, 0, nt::FILE_OPEN, r"\??\C:\a\..\..\b")
+            ),
             PolicyResponse::deny()
         );
     }

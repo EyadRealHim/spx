@@ -87,9 +87,8 @@ unsafe fn attach(module: HINSTANCE) -> Result<(), String> {
         Arch::X86 => Arch::X64,
     };
     let other_path = pe::hook_dll_for_root(root, other_arch);
-    let other_dll = std::path::Path::new(&other_path)
-        .is_file()
-        .then(|| other_path.encode_utf16().chain([0]).collect());
+    let other_dll =
+        std::path::Path::new(&other_path).is_file().then(|| other_path.encode_utf16().chain([0]).collect());
     let (dll_64, dll_32) = match Arch::current() {
         Arch::X64 => (Some(current_dll), other_dll),
         Arch::X86 => (other_dll, Some(current_dll)),
@@ -112,6 +111,18 @@ unsafe fn attach(module: HINSTANCE) -> Result<(), String> {
     process::install()?;
     security::install()?;
     minhook::MinHook::enable_all_hooks().map_err(|e| format!("enable hooks: {e:?}"))
+}
+
+/// Append a single diagnostic refusal line to `<box>\sbx.log`.
+///
+/// Caller MUST already hold a `Guard` so this append is not redirected or recursed.
+pub(crate) fn log_refusal(kind: &str, detail: &str) {
+    let Some(st) = STATE.get() else { return };
+    let path = format!(r"{}\sbx.log", st.layout.root);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let line = format!("sbx: denied ({kind}): {detail}\n");
+        let _ = std::io::Write::write_all(&mut file, line.as_bytes());
+    }
 }
 
 /// # Safety

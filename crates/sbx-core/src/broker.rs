@@ -182,9 +182,7 @@ impl BrokerState {
                 PolicyResponse::deny()
             }
         };
-        response
-            .encode()
-            .unwrap_or_else(|_| PolicyResponse::deny().encode().expect("deny encodes"))
+        response.encode().unwrap_or_else(|_| PolicyResponse::deny().encode().expect("deny encodes"))
     }
 
     /// Process length-prefixed requests from `reader` and write framed replies
@@ -236,11 +234,13 @@ mod tests {
         assert!(broker.session_for(9999).is_none());
 
         // Host PID 9999 passes through untouched even on write.
-        let host_write = req(FilterOp::CreateOrOpen, 9999, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\h.txt");
+        let host_write =
+            req(FilterOp::CreateOrOpen, 9999, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\h.txt");
         assert_eq!(broker.evaluate(&host_write), PolicyResponse::allow());
 
         // Sandboxed PID 1000 redirects to alpha's shadow.
-        let box_write = req(FilterOp::CreateOrOpen, 1000, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\b.txt");
+        let box_write =
+            req(FilterOp::CreateOrOpen, 1000, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\b.txt");
         assert_eq!(
             broker.evaluate(&box_write),
             PolicyResponse::redirect(r"\??\C:\boxes\alpha\drive\C\Temp\b.txt".to_string())
@@ -266,7 +266,8 @@ mod tests {
         assert!(!broker.unregister_process(100));
         assert_eq!(broker.tracked_count(), 2);
 
-        let denied = req(FilterOp::CreateOrOpen, 300, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Private\secret.kdbx");
+        let denied =
+            req(FilterOp::CreateOrOpen, 300, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Private\secret.kdbx");
         assert_eq!(broker.evaluate(&denied), PolicyResponse::deny());
     }
 
@@ -288,17 +289,11 @@ mod tests {
 
         let unc_read = req(FilterOp::CreateOrOpen, 10, 0x8000_0000, nt::FILE_OPEN, r"\??\UNC\srv\share\a");
         assert_eq!(broker.evaluate(&unc_read), PolicyResponse::deny());
-        assert_eq!(
-            broker.evaluate(&PolicyRequest { pid: 20, ..unc_read.clone() }),
-            PolicyResponse::allow()
-        );
+        assert_eq!(broker.evaluate(&PolicyRequest { pid: 20, ..unc_read.clone() }), PolicyResponse::allow());
 
         let pub_write = req(FilterOp::CreateOrOpen, 10, 0x4000_0000, nt::FILE_OPEN, r"\??\C:\Public\ok.txt");
         assert_eq!(broker.evaluate(&pub_write), PolicyResponse::allow());
-        assert_eq!(
-            broker.evaluate(&PolicyRequest { pid: 20, ..pub_write }),
-            PolicyResponse::deny()
-        );
+        assert_eq!(broker.evaluate(&PolicyRequest { pid: 20, ..pub_write }), PolicyResponse::deny());
     }
 
     #[test]
@@ -338,12 +333,7 @@ mod tests {
     #[test]
     fn delete_and_set_info_treat_internal_paths_as_denied() {
         let mut broker = BrokerState::new();
-        broker.register_process(
-            77,
-            "b".to_string(),
-            BoxLayout::new(r"C:\boxes\b"),
-            BoxConfig::default(),
-        );
+        broker.register_process(77, "b".to_string(), BoxLayout::new(r"C:\boxes\b"), BoxConfig::default());
         let del_internal = req(FilterOp::Delete, 77, 0x0001_0000, nt::FILE_OPEN, r"\??\C:\boxes\b\sbx.conf");
         assert_eq!(broker.evaluate(&del_internal), PolicyResponse::deny());
 
@@ -368,9 +358,8 @@ mod tests {
         let r1 = req(FilterOp::CreateOrOpen, 42, 0x4000_0000, nt::FILE_OPEN_IF, r"\??\C:\Temp\ok.txt")
             .encode()
             .unwrap();
-        let r2 = req(FilterOp::CreateOrOpen, 42, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Denied\x")
-            .encode()
-            .unwrap();
+        let r2 =
+            req(FilterOp::CreateOrOpen, 42, 0x8000_0000, nt::FILE_OPEN, r"\??\C:\Denied\x").encode().unwrap();
         let r3 = b"GARBAGE".to_vec();
         write_frame(&mut inbound, &r1).unwrap();
         write_frame(&mut inbound, &r2).unwrap();

@@ -60,15 +60,17 @@ fn syswow64_cmd_is_isolated_or_fails_closed() {
     let renamed_src = host.join("rename_me.txt");
     let renamed_dst = host.join("renamed_by_32bit.txt");
     fs::write(&renamed_src, "before-rename").unwrap();
+    let batch = base.join("wow64_test.cmd");
     let script = format!(
-        "echo wow64_edit> \"{}\" & echo wow64_new> \"{}\" & move /y \"{}\" \"{}\"",
+        "@echo off\r\necho wow64_edit> \"{}\"\r\necho wow64_new> \"{}\"\r\nmove /y \"{}\" \"{}\"\r\n",
         keep.display(),
         created.display(),
         renamed_src.display(),
         renamed_dst.display()
     );
+    fs::write(&batch, script).unwrap();
     let run = Command::new(&sbx_exe)
-        .args(["run", "wow64", wow_cmd.to_str().unwrap(), "/c", &script])
+        .args(["run", "wow64", wow_cmd.to_str().unwrap(), "/c", batch.to_str().unwrap()])
         .env("SBX_HOME", &home)
         .output()
         .unwrap();
@@ -78,16 +80,16 @@ fn syswow64_cmd_is_isolated_or_fails_closed() {
     // Real host must NEVER be modified whether sbx_hook32.dll is present or not.
     assert_eq!(fs::read_to_string(&keep).unwrap(), "original", "32-bit process modified real keep.txt");
     assert!(!created.exists(), "32-bit process created real from_32bit.txt");
-    assert_eq!(fs::read_to_string(&renamed_src).unwrap(), "before-rename", "32-bit rename touched real rename_me.txt");
+    assert_eq!(
+        fs::read_to_string(&renamed_src).unwrap(),
+        "before-rename",
+        "32-bit rename touched real rename_me.txt"
+    );
     assert!(!renamed_dst.exists(), "32-bit rename leaked renamed_by_32bit.txt to host");
 
     if has_dll32 {
         assert!(run.status.success(), "32-bit run failed:\n{combined}");
-        let listed = Command::new(&sbx_exe)
-            .args(["files", "wow64"])
-            .env("SBX_HOME", &home)
-            .output()
-            .unwrap();
+        let listed = Command::new(&sbx_exe).args(["files", "wow64"]).env("SBX_HOME", &home).output().unwrap();
         let files_out = String::from_utf8_lossy(&listed.stdout);
         assert!(
             files_out.lines().any(|l| l.starts_with("modified") && l.ends_with("keep.txt")),

@@ -80,11 +80,8 @@ fn large_binary_cow_patch_and_recover_byte_exact() {
         .env("SBX_GAP_BIN_PROBE", &file)
         .output()
         .unwrap();
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    let combined =
+        format!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
     assert!(child.status.success() && combined.contains("bin-patch ok"), "bin probe failed:\n{combined}");
 
     // Real host file must be byte-for-byte identical to original.
@@ -141,11 +138,8 @@ fn deep_directory_whiteout_prevents_descendant_resurrection() {
         .env("SBX_GAP_DEEP_PROBE", &host)
         .output()
         .unwrap();
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    let combined =
+        format!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
     assert!(child.status.success() && combined.contains("deep ok"), "deep probe failed:\n{combined}");
 
     assert_eq!(fs::read_to_string(deep_dir.join("leaf.txt")).unwrap(), "deep-original");
@@ -180,11 +174,16 @@ fn merged_directory_listing_handles_real_shadow_whiteout_block_and_unicode() {
     let base = unique_temp("sbx-gap-merge");
     let (host, home) = (base.join("host"), base.join("boxes"));
     fs::create_dir_all(&host).unwrap();
-    for name in ["host_only.txt", "edit_me.txt", "drop_me.txt", "secret_hide.txt", "café_host.txt", "space name.txt"] {
+    for name in
+        ["host_only.txt", "edit_me.txt", "drop_me.txt", "secret_hide.txt", "café_host.txt", "space name.txt"]
+    {
         fs::write(host.join(name), "host").unwrap();
     }
 
-    assert_eq!(run_sbx(&home, &["config", "gapmerge", "block", host.join("secret_hide.txt").to_str().unwrap()]).0, Some(0));
+    assert_eq!(
+        run_sbx(&home, &["config", "gapmerge", "block", host.join("secret_hide.txt").to_str().unwrap()]).0,
+        Some(0)
+    );
 
     let me = std::env::current_exe().unwrap();
     let child = Command::new(sbx_exe())
@@ -200,11 +199,8 @@ fn merged_directory_listing_handles_real_shadow_whiteout_block_and_unicode() {
         .env("SBX_GAP_MERGE_PROBE", &host)
         .output()
         .unwrap();
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    let combined =
+        format!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
     assert!(child.status.success() && combined.contains("merge ok"), "merge probe failed:\n{combined}");
 
     assert_eq!(fs::read_to_string(host.join("edit_me.txt")).unwrap(), "host");
@@ -221,10 +217,7 @@ fn parallel_boxes_writing_same_host_path_stay_isolated() {
         (std::env::var_os("SBX_GAP_PAR_FILE"), std::env::var_os("SBX_GAP_PAR_VAL"))
     {
         fs::write(Path::new(&path_str), payload.to_string_lossy().as_bytes()).unwrap();
-        assert_eq!(
-            fs::read_to_string(Path::new(&path_str)).unwrap(),
-            payload.to_string_lossy()
-        );
+        assert_eq!(fs::read_to_string(Path::new(&path_str)).unwrap(), payload.to_string_lossy());
         println!("par-ok");
         return;
     }
@@ -255,11 +248,8 @@ fn parallel_boxes_writing_same_host_path_stay_isolated() {
                 .env("SBX_GAP_PAR_VAL", val)
                 .output()
                 .unwrap();
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
+            let text =
+                format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             assert!(out.status.success() && text.contains("par-ok"), "{box_name} failed:\n{text}");
         })
     };
@@ -272,8 +262,14 @@ fn parallel_boxes_writing_same_host_path_stay_isolated() {
     assert_eq!(fs::read_to_string(&shared).unwrap(), "host-original");
     let rec_a = base.join("rec_a.txt");
     let rec_b = base.join("rec_b.txt");
-    assert_eq!(run_sbx(&home, &["recover", "par_a", shared.to_str().unwrap(), rec_a.to_str().unwrap()]).0, Some(0));
-    assert_eq!(run_sbx(&home, &["recover", "par_b", shared.to_str().unwrap(), rec_b.to_str().unwrap()]).0, Some(0));
+    assert_eq!(
+        run_sbx(&home, &["recover", "par_a", shared.to_str().unwrap(), rec_a.to_str().unwrap()]).0,
+        Some(0)
+    );
+    assert_eq!(
+        run_sbx(&home, &["recover", "par_b", shared.to_str().unwrap(), rec_b.to_str().unwrap()]).0,
+        Some(0)
+    );
     assert_eq!(fs::read_to_string(&rec_a).unwrap(), "from-box-A");
     assert_eq!(fs::read_to_string(&rec_b).unwrap(), "from-box-B");
 
@@ -350,12 +346,12 @@ fn box_internal_files_refuse_mixed_case_tampering() {
         .env("SBX_GAP_TAMPER_BOX", home.join("tamp"))
         .output()
         .unwrap();
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    let combined =
+        format!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+    assert!(
+        child.status.success() && combined.contains("tamper-blocked ok"),
+        "tamper test failed:\n{combined}"
     );
-    assert!(child.status.success() && combined.contains("tamper-blocked ok"), "tamper test failed:\n{combined}");
     assert_eq!(fs::read_to_string(home.join("tamp").join("sbx.conf")).unwrap(), conf_before);
 
     let _ = run_sbx(&home, &["delete", "tamp"]);

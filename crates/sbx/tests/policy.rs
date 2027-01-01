@@ -112,10 +112,7 @@ fn driver_build_script_parses_without_errors() {
          if ($errors.Count -gt 0) {{ $errors | ForEach-Object {{ Write-Error $_.ToString() }}; exit 1 }}",
         script.to_string_lossy().replace('\'', "''")
     );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-Command", &ps])
-        .output()
-        .unwrap();
+    let out = Command::new("powershell").args(["-NoProfile", "-Command", &ps]).output().unwrap();
     assert!(
         out.status.success(),
         "driver/build.ps1 parse errors:\n{}{}",
@@ -126,21 +123,17 @@ fn driver_build_script_parses_without_errors() {
 
 #[test]
 fn driver_c_protocol_matches_rust_constants() {
-    use sbx_core::driver_proto::{FilterAction, FilterOp, FILTER_PORT_NAME, MAX_PATH_CHARS, PROTO_MAGIC, PROTO_VERSION};
+    use sbx_core::driver_proto::{
+        FilterAction, FilterOp, FILTER_PORT_NAME, MAX_PATH_CHARS, PROTO_MAGIC, PROTO_VERSION,
+    };
 
     let c_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\driver\SbxFlt.c");
     let c = fs::read_to_string(&c_path).expect("missing driver/SbxFlt.c");
 
     let expected_magic = format!("0x{:08X}u", u32::from_le_bytes(PROTO_MAGIC));
     assert!(c.contains(&expected_magic), "SBXFLT_PROTO_MAGIC drift: expected {expected_magic}");
-    assert!(
-        c.contains(&format!("SBXFLT_PROTO_VERSION    {PROTO_VERSION}")),
-        "SBXFLT_PROTO_VERSION drift"
-    );
-    assert!(
-        c.contains(&format!("SBXFLT_MAX_PATH_CHARS   {MAX_PATH_CHARS}")),
-        "SBXFLT_MAX_PATH_CHARS drift"
-    );
+    assert!(c.contains(&format!("SBXFLT_PROTO_VERSION    {PROTO_VERSION}")), "SBXFLT_PROTO_VERSION drift");
+    assert!(c.contains(&format!("SBXFLT_MAX_PATH_CHARS   {MAX_PATH_CHARS}")), "SBXFLT_MAX_PATH_CHARS drift");
     let escaped_port = FILTER_PORT_NAME.replace('\\', "\\\\");
     assert!(
         c.contains(&format!("L\"{escaped_port}\"")),

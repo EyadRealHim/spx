@@ -32,7 +32,11 @@ pub enum Arch {
 impl Arch {
     /// Architecture of the currently compiled binary.
     pub const fn current() -> Self {
-        if cfg!(target_pointer_width = "64") { Arch::X64 } else { Arch::X86 }
+        if cfg!(target_pointer_width = "64") {
+            Arch::X64
+        } else {
+            Arch::X86
+        }
     }
 
     /// Expected hook DLL filename for this architecture.
@@ -53,7 +57,11 @@ impl Arch {
 
     /// Convert a `IsWow64Process` result on 64-bit Windows into a target [`Arch`].
     pub const fn from_wow64(is_wow64: bool) -> Self {
-        if is_wow64 { Arch::X86 } else { Arch::X64 }
+        if is_wow64 {
+            Arch::X86
+        } else {
+            Arch::X64
+        }
     }
 
     /// Map a COFF `Machine` field to a supported [`Arch`].
@@ -172,10 +180,8 @@ pub fn find_export_rva(export_section: &[u8], export_base_rva: u32, name: &str) 
         if u32::from(ord_index) >= num_functions {
             return None;
         }
-        let fn_rva = read_u32_le(
-            export_section,
-            funcs_off.checked_add((ord_index as usize).checked_mul(4)?)?,
-        )?;
+        let fn_rva =
+            read_u32_le(export_section, funcs_off.checked_add((ord_index as usize).checked_mul(4)?)?)?;
         // Reject forwarded exports whose RVA points back inside the export directory.
         if fn_rva == 0 || (fn_rva >= export_base_rva && fn_rva < export_end_rva) {
             return None;
@@ -221,7 +227,8 @@ mod tests {
         let opt_off = pe_off + 24;
         let magic = if is_pe32plus { PE32PLUS_MAGIC } else { PE32_MAGIC };
         buf[opt_off..opt_off + 2].copy_from_slice(&magic.to_le_bytes());
-        let (num_rva_off, dir0_off) = if is_pe32plus { (opt_off + 108, opt_off + 112) } else { (opt_off + 92, opt_off + 96) };
+        let (num_rva_off, dir0_off) =
+            if is_pe32plus { (opt_off + 108, opt_off + 112) } else { (opt_off + 92, opt_off + 96) };
         buf[num_rva_off..num_rva_off + 4].copy_from_slice(&16u32.to_le_bytes());
         buf[dir0_off..dir0_off + 4].copy_from_slice(&export_rva.to_le_bytes());
         buf[dir0_off + 4..dir0_off + 8].copy_from_slice(&export_size.to_le_bytes());

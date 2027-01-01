@@ -49,7 +49,9 @@ fn command(args: Vec<String>) -> Result<ExitCode, String> {
             boxes::recover(name, file, dest.first().copied(), force).map(|()| ExitCode::SUCCESS)
         }
         ["config", name] => boxes::config_show(name).map(|()| ExitCode::SUCCESS),
-        ["config", name, "remove", kind, path] => boxes::config_remove(name, kind, path).map(|()| ExitCode::SUCCESS),
+        ["config", name, "remove", kind, path] => {
+            boxes::config_remove(name, kind, path).map(|()| ExitCode::SUCCESS)
+        }
         ["config", name, "clear"] => boxes::config_clear(name).map(|()| ExitCode::SUCCESS),
         ["policy", name, path] => boxes::policy(name, path, "read").map(|()| ExitCode::SUCCESS),
         ["policy", name, path, op] => boxes::policy(name, path, op).map(|()| ExitCode::SUCCESS),

@@ -71,9 +71,6 @@ pub fn should_block_open_thread(self_pid: u32, target_pid: u32, access: u32) -> 
     target_pid != 0 && target_pid != self_pid && is_dangerous_thread_access(access)
 }
 
-/// Windows mandatory integrity level RIDs.
-
-
 /// Privileged Windows RPC/service named pipes that could be used to escape the box.
 pub const BLOCKED_IPC_PIPES: &[&str] = &[
     "svcctl",   // Service Control Manager
@@ -103,7 +100,6 @@ pub fn is_afd_device(path: &str) -> bool {
     rest.is_empty() || rest.starts_with('\\')
 }
 
-
 /// NT device prefixes used for socket and raw network I/O.
 const NETWORK_DEVICES: &[&str] = &[
     r"\Device\Afd",
@@ -121,23 +117,18 @@ const NETWORK_DEVICES: &[&str] = &[
 
 /// Returns `true` if `path` refers to a Windows socket or network stack device.
 pub fn is_network_device(path: &str) -> bool {
-    NETWORK_DEVICES.iter().any(|dev| {
-        strip_prefix_ci(path, dev).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
-    })
+    NETWORK_DEVICES
+        .iter()
+        .any(|dev| strip_prefix_ci(path, dev).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\')))
 }
 
 /// Returns `true` if `path` targets a privileged Windows service named pipe
 /// (under `\Device\NamedPipe\`, `\??\pipe\`, `\DosDevices\pipe\`, or `\\?\pipe\`).
 pub fn is_blocked_ipc_pipe(path: &str) -> bool {
-    let Some(mut rest) = [
-        r"\Device\NamedPipe\",
-        r"\??\pipe\",
-        r"\DosDevices\pipe\",
-        r"\\?\pipe\",
-        r"\GLOBAL??\pipe\",
-    ]
-    .iter()
-    .find_map(|p| strip_prefix_ci(path, p))
+    let Some(mut rest) =
+        [r"\Device\NamedPipe\", r"\??\pipe\", r"\DosDevices\pipe\", r"\\?\pipe\", r"\GLOBAL??\pipe\"]
+            .iter()
+            .find_map(|p| strip_prefix_ci(path, p))
     else {
         return false;
     };
@@ -153,12 +144,7 @@ pub const DUPLICATE_CLOSE_SOURCE: u32 = 0x0001;
 
 /// Returns `true` when `NtDuplicateObject` would close a handle owned by another
 /// process or steal a handle from another process into the current process.
-pub fn should_block_duplicate_object(
-    self_pid: u32,
-    source_pid: u32,
-    target_pid: u32,
-    options: u32,
-) -> bool {
+pub fn should_block_duplicate_object(self_pid: u32, source_pid: u32, target_pid: u32, options: u32) -> bool {
     if source_pid == 0 || source_pid == self_pid {
         return false;
     }

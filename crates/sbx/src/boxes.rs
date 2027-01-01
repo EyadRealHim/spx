@@ -175,10 +175,8 @@ pub fn config_add(name: &str, kind: &str, raw_path: &str) -> Result<(), String> 
     let existing_text = fs::read_to_string(&path).unwrap_or_default();
     let cfg = BoxConfig::parse(&existing_text);
     if canonical == "network" {
-        let mut lines: Vec<&str> = existing_text
-            .lines()
-            .filter(|l| !l.trim().to_ascii_lowercase().starts_with("network"))
-            .collect();
+        let mut lines: Vec<&str> =
+            existing_text.lines().filter(|l| !l.trim().to_ascii_lowercase().starts_with("network")).collect();
         let rule = format!("network = {prefix}");
         lines.push(&rule);
         fs::write(&path, format!("{}\n", lines.join("\n"))).map_err(fail("cannot write", &path))?;
@@ -214,9 +212,7 @@ pub fn status(name: &str) -> Result<(), String> {
     let new_count = list.iter().filter(|(k, _)| *k == "new").count();
     let mod_count = list.iter().filter(|(k, _)| *k == "modified").count();
     let del_count = list.iter().filter(|(k, _)| *k == "deleted").count();
-    let cfg = fs::read_to_string(root.join(CONFIG_FILE))
-        .map(|s| BoxConfig::parse(&s))
-        .unwrap_or_default();
+    let cfg = fs::read_to_string(root.join(CONFIG_FILE)).map(|s| BoxConfig::parse(&s)).unwrap_or_default();
     println!("box: {name}");
     println!("path: {}", root.display());
     println!("changes: {new_count} new, {mod_count} modified, {del_count} deleted");
@@ -237,9 +233,7 @@ pub fn doctor() -> Result<(), String> {
     let dir = home()?;
     let exists = dir.exists();
     let count = if exists {
-        fs::read_dir(&dir)
-            .map(|it| it.flatten().filter(|e| e.path().is_dir()).count())
-            .unwrap_or(0)
+        fs::read_dir(&dir).map(|it| it.flatten().filter(|e| e.path().is_dir()).count()).unwrap_or(0)
     } else {
         0
     };
@@ -332,10 +326,7 @@ pub fn gui() -> Result<(), String> {
         exe_dir.join("scripts").join("sbx-gui.ps1"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\scripts\sbx-gui.ps1"),
     ];
-    let script = candidates
-        .iter()
-        .find(|p| p.exists())
-        .ok_or("could not find scripts/sbx-gui.ps1")?;
+    let script = candidates.iter().find(|p| p.exists()).ok_or("could not find scripts/sbx-gui.ps1")?;
     let status = std::process::Command::new("powershell")
         .args([
             "-NoProfile",
@@ -372,16 +363,9 @@ pub fn policy(name: &str, raw_path: &str, op_str: &str) -> Result<(), String> {
         other => return Err(format!("unknown policy op '{other}' (use read, write, delete, or setinfo)")),
     };
     let root = existing(name)?;
-    let cfg = fs::read_to_string(root.join(CONFIG_FILE))
-        .map(|s| BoxConfig::parse(&s))
-        .unwrap_or_default();
+    let cfg = fs::read_to_string(root.join(CONFIG_FILE)).map(|s| BoxConfig::parse(&s)).unwrap_or_default();
     let mut broker = BrokerState::new();
-    broker.register_process(
-        1,
-        name.to_string(),
-        BoxLayout::new(&root.to_string_lossy()),
-        cfg,
-    );
+    broker.register_process(1, name.to_string(), BoxLayout::new(&root.to_string_lossy()), cfg);
     let req = PolicyRequest {
         op,
         pid: 1,

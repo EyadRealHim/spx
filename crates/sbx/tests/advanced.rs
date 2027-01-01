@@ -197,8 +197,7 @@ fn case_insensitivity_unicode_and_large_cow() {
         if got_case.as_deref().ok() != Some("two") {
             f.push(format!("case-insensitive readback mismatch: {got_case:?}"));
         }
-        let matches =
-            names(dir).into_iter().filter(|n| n.eq_ignore_ascii_case("mixedcase.txt")).count();
+        let matches = names(dir).into_iter().filter(|n| n.eq_ignore_ascii_case("mixedcase.txt")).count();
         if matches != 1 {
             f.push(format!("expected 1 mixedcase.txt entry, found {matches}"));
         }
@@ -233,7 +232,11 @@ fn case_insensitivity_unicode_and_large_cow() {
                 if bytes.len() != 2 * 1024 * 1024 {
                     f.push(format!("big.bin size changed: {}", bytes.len()));
                 } else if bytes[0] != 0xAA || bytes[bytes.len() - 1] != 0x55 {
-                    f.push(format!("big.bin bytes mismatch: first={} last={}", bytes[0], bytes[bytes.len() - 1]));
+                    f.push(format!(
+                        "big.bin bytes mismatch: first={} last={}",
+                        bytes[0],
+                        bytes[bytes.len() - 1]
+                    ));
                 }
             }
             Err(e) => f.push(format!("open big.bin failed: {e}")),
@@ -292,7 +295,10 @@ fn cli_list_recover_modified_and_delete() {
     assert!(del.success());
     let list_after = Command::new(sbx_exe()).args(["list"]).env("SBX_HOME", &home).output().unwrap();
     let after_out = String::from_utf8_lossy(&list_after.stdout);
-    assert!(!after_out.lines().any(|l| l.trim() == "cli"), "box 'cli' still listed after delete:\n{after_out}");
+    assert!(
+        !after_out.lines().any(|l| l.trim() == "cli"),
+        "box 'cli' still listed after delete:\n{after_out}"
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -303,8 +309,8 @@ fn nested_job_object_child_works() {
     if std::env::var_os("SBX_ADV_JOB").is_some() {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-            JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
         use windows_sys::Win32::System::Threading::{
@@ -363,8 +369,7 @@ fn nested_job_object_child_works() {
         return;
     }
 
-    let (_, home, base, out) =
-        run_in_box("job", "nested_job_object_child_works", "SBX_ADV_JOB", |_| {});
+    let (_, home, base, out) = run_in_box("job", "nested_job_object_child_works", "SBX_ADV_JOB", |_| {});
     assert!(out.contains("nested-job ok"), "{out}");
     cleanup_box("job", &home, &base);
 }
@@ -394,7 +399,8 @@ fn registry_virtualization_round_trip() {
 
         let q_num = Command::new("reg").args(["query", key, "/v", "num"]).output().unwrap();
         assert!(
-            q_num.status.success() && String::from_utf8_lossy(&q_num.stdout).to_ascii_lowercase().contains("0x2a"),
+            q_num.status.success()
+                && String::from_utf8_lossy(&q_num.stdout).to_ascii_lowercase().contains("0x2a"),
             "query num mismatch: {}",
             String::from_utf8_lossy(&q_num.stdout)
         );
@@ -427,8 +433,7 @@ fn registry_virtualization_round_trip() {
     assert!(out.contains("reg-adv ok"), "{out}");
 
     // Nothing may leak to the real host HKCU.
-    let host_q =
-        Command::new("reg").args(["query", r"HKCU\Software\sbx-reg-adv"]).output().unwrap();
+    let host_q = Command::new("reg").args(["query", r"HKCU\Software\sbx-reg-adv"]).output().unwrap();
     assert!(!host_q.status.success(), "registry key leaked to real host HKCU");
 
     // Shadow subtree exists before delete and is removed by `sbx delete`.
@@ -478,7 +483,11 @@ fn registry_host_key_cow_and_delete_isolation() {
         // 4. Delete a host subkey inside the box: must disappear inside the box.
         let sub = r"HKCU\Software\sbx-reg-host\sub";
         let del_sub = Command::new("reg").args(["delete", sub, "/f"]).output().unwrap();
-        assert!(del_sub.status.success(), "delete subkey inside box failed: {}", String::from_utf8_lossy(&del_sub.stderr));
+        assert!(
+            del_sub.status.success(),
+            "delete subkey inside box failed: {}",
+            String::from_utf8_lossy(&del_sub.stderr)
+        );
         let q_sub = Command::new("reg").args(["query", sub]).output().unwrap();
         assert!(!q_sub.status.success(), "deleted host subkey still visible inside box");
 
@@ -558,7 +567,14 @@ fn per_box_config_block_and_passthrough() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "cfg", me.to_str().unwrap(), "per_box_config_block_and_passthrough", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "cfg",
+            me.to_str().unwrap(),
+            "per_box_config_block_and_passthrough",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_CFG", &host)
         .output()
@@ -622,7 +638,14 @@ fn blocks_external_process_injection_open() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "procguard", me.to_str().unwrap(), "blocks_external_process_injection_open", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "procguard",
+            me.to_str().unwrap(),
+            "blocks_external_process_injection_open",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_EXT_PID", ext_pid.to_string())
         .output()
@@ -656,7 +679,14 @@ fn blocked_paths_hidden_from_dir_listing() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "listblk", me.to_str().unwrap(), "blocked_paths_hidden_from_dir_listing", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "listblk",
+            me.to_str().unwrap(),
+            "blocked_paths_hidden_from_dir_listing",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_LISTBLK", &host)
         .output()
@@ -693,7 +723,10 @@ fn cli_config_command_end_to_end() {
     // Show displays both rules.
     let show = sbx(&["config", "clicfg"]);
     let show_out = String::from_utf8_lossy(&show.stdout);
-    assert!(show.status.success() && show_out.contains("block =") && show_out.contains("passthrough ="), "{show_out}");
+    assert!(
+        show.status.success() && show_out.contains("block =") && show_out.contains("passthrough ="),
+        "{show_out}"
+    );
 
     // Clear removes sbx.conf.
     let clr = sbx(&["config", "clicfg", "clear"]);
@@ -726,7 +759,14 @@ fn rename_respects_blocked_config_paths() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "renblk", me.to_str().unwrap(), "rename_respects_blocked_config_paths", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "renblk",
+            me.to_str().unwrap(),
+            "rename_respects_blocked_config_paths",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_RENBLK", &host)
         .output()
@@ -739,7 +779,9 @@ fn rename_respects_blocked_config_paths() {
 
 #[test]
 fn blocks_external_thread_hijack_open() {
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
     };
@@ -755,10 +797,9 @@ fn blocks_external_thread_hijack_open() {
             assert!(!ro.is_null(), "read-only OpenThread on external tid failed");
             CloseHandle(ro);
 
-            for (label, access) in [
-                ("SET_CONTEXT", THREAD_SET_CONTEXT),
-                ("SUSPEND_RESUME", THREAD_SUSPEND_RESUME),
-            ] {
+            for (label, access) in
+                [("SET_CONTEXT", THREAD_SET_CONTEXT), ("SUSPEND_RESUME", THREAD_SUSPEND_RESUME)]
+            {
                 let h = OpenThread(access, 0, ext_tid);
                 let err = GetLastError();
                 if !h.is_null() {
@@ -805,7 +846,14 @@ fn blocks_external_thread_hijack_open() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "thrguard", me.to_str().unwrap(), "blocks_external_thread_hijack_open", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "thrguard",
+            me.to_str().unwrap(),
+            "blocks_external_thread_hijack_open",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_EXT_TID", ext_tid.to_string())
         .output()
@@ -878,7 +926,14 @@ fn cli_validation_and_recover_force() {
     // Run probe that writes item.txt inside box.
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "recbox", me.to_str().unwrap(), "cli_validation_and_recover_force", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "recbox",
+            me.to_str().unwrap(),
+            "cli_validation_and_recover_force",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_REC", &host)
         .output()
@@ -893,7 +948,8 @@ fn cli_validation_and_recover_force() {
     assert!(!no_force.status.success(), "recover overwrote existing file without --force");
     assert_eq!(fs::read_to_string(&dest).unwrap(), "existing");
 
-    let with_force = sbx(&["recover", "recbox", src_arg.to_str().unwrap(), dest.to_str().unwrap(), "--force"]);
+    let with_force =
+        sbx(&["recover", "recbox", src_arg.to_str().unwrap(), dest.to_str().unwrap(), "--force"]);
     assert!(with_force.status.success(), "recover --force failed");
     assert_eq!(fs::read_to_string(&dest).unwrap(), "from-box");
 
@@ -1034,8 +1090,7 @@ fn low_integrity_child_inherits_restriction_and_blocks_registry() {
         .unwrap();
     let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
     assert!(run.status.success() && out.contains("low-il-child ok"), "low-il child test failed:\n{out}");
-    let host_q =
-        Command::new("reg").args(["query", r"HKCU\Software\sbx-lowil-escape"]).output().unwrap();
+    let host_q = Command::new("reg").args(["query", r"HKCU\Software\sbx-lowil-escape"]).output().unwrap();
     assert!(!host_q.status.success(), "Low-IL child leaked registry key to real HKCU");
     cleanup_box("lowilchild", &home, &base);
 }
@@ -1096,7 +1151,14 @@ fn network_block_denies_socket_creation() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "netblk", me.to_str().unwrap(), "network_block_denies_socket_creation", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "netblk",
+            me.to_str().unwrap(),
+            "network_block_denies_socket_creation",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_NETBLK", "1")
         .output()
@@ -1127,7 +1189,14 @@ fn network_allow_override_via_cli() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "netallow", me.to_str().unwrap(), "network_allow_override_via_cli", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "netallow",
+            me.to_str().unwrap(),
+            "network_allow_override_via_cli",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_NETALLOW", "1")
         .output()
@@ -1163,7 +1232,14 @@ fn cli_configured_block_and_passthrough_combined() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "combo", me.to_str().unwrap(), "cli_configured_block_and_passthrough_combined", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "combo",
+            me.to_str().unwrap(),
+            "cli_configured_block_and_passthrough_combined",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_COMBO", &host)
         .output()
@@ -1206,7 +1282,14 @@ fn registry_state_persists_across_runs_in_same_box() {
     let me = std::env::current_exe().unwrap();
 
     let run1 = Command::new(sbx_exe())
-        .args(["run", "regp", me.to_str().unwrap(), "registry_state_persists_across_runs_in_same_box", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "regp",
+            me.to_str().unwrap(),
+            "registry_state_persists_across_runs_in_same_box",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_REG_PERSIST", "write")
         .output()
@@ -1214,7 +1297,14 @@ fn registry_state_persists_across_runs_in_same_box() {
     assert!(run1.status.success() && String::from_utf8_lossy(&run1.stdout).contains("persist-write ok"));
 
     let run2 = Command::new(sbx_exe())
-        .args(["run", "regp", me.to_str().unwrap(), "registry_state_persists_across_runs_in_same_box", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "regp",
+            me.to_str().unwrap(),
+            "registry_state_persists_across_runs_in_same_box",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_REG_PERSIST", "read")
         .output()
@@ -1246,7 +1336,14 @@ fn status_counts_new_modified_and_deleted_accurately() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "cntbox", me.to_str().unwrap(), "status_counts_new_modified_and_deleted_accurately", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "cntbox",
+            me.to_str().unwrap(),
+            "status_counts_new_modified_and_deleted_accurately",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_COUNTS", &host)
         .output()
@@ -1292,7 +1389,14 @@ fn network_block_propagates_to_child_process() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "netchild", me.to_str().unwrap(), "network_block_propagates_to_child_process", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "netchild",
+            me.to_str().unwrap(),
+            "network_block_propagates_to_child_process",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_NETCHILD", "parent")
         .output()
@@ -1331,10 +1435,8 @@ fn config_network_aliases_round_trip_and_status() {
 #[test]
 fn blocks_external_dup_handle_open_and_allows_self_dup() {
     if let Some(target_pid_str) = std::env::var_os("SBX_ADV_DUP_TARGET") {
-        use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle};
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE,
-        };
+        use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE};
         let target_pid: u32 = target_pid_str.to_string_lossy().parse().unwrap();
         unsafe {
             let ext = OpenProcess(PROCESS_DUP_HANDLE, 0, target_pid);
@@ -1355,7 +1457,14 @@ fn blocks_external_dup_handle_open_and_allows_self_dup() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "dupbox", me.to_str().unwrap(), "blocks_external_dup_handle_open_and_allows_self_dup", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "dupbox",
+            me.to_str().unwrap(),
+            "blocks_external_dup_handle_open_and_allows_self_dup",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_DUP_TARGET", std::process::id().to_string())
         .output()
@@ -1369,8 +1478,8 @@ fn blocks_external_dup_handle_open_and_allows_self_dup() {
 fn blocks_privileged_named_pipes_and_allows_local_pipe_lookup() {
     if std::env::var_os("SBX_ADV_PIPES").is_some() {
         use windows_sys::Win32::Foundation::{
-            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
-            GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, GENERIC_READ,
+            GENERIC_WRITE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
         let open = |name: &str| unsafe {
@@ -1392,12 +1501,7 @@ fn blocks_privileged_named_pipes_and_allows_local_pipe_lookup() {
                 Err(err)
             }
         };
-        for pipe in [
-            r"\\.\pipe\svcctl",
-            r"\\.\pipe\atsvc",
-            r"\\.\pipe\samr",
-            r"\\.\pipe\lsarpc",
-        ] {
+        for pipe in [r"\\.\pipe\svcctl", r"\\.\pipe\atsvc", r"\\.\pipe\samr", r"\\.\pipe\lsarpc"] {
             let res = open(pipe);
             assert_eq!(res, Err(ERROR_ACCESS_DENIED), "{pipe}: expected ACCESS_DENIED, got {res:?}");
         }
@@ -1413,7 +1517,14 @@ fn blocks_privileged_named_pipes_and_allows_local_pipe_lookup() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "pipebox", me.to_str().unwrap(), "blocks_privileged_named_pipes_and_allows_local_pipe_lookup", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "pipebox",
+            me.to_str().unwrap(),
+            "blocks_privileged_named_pipes_and_allows_local_pipe_lookup",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_PIPES", "1")
         .output()
@@ -1447,13 +1558,23 @@ fn multiple_runs_accumulate_and_recover_specific_file() {
 
     for phase in ["1", "2"] {
         let run = Command::new(sbx_exe())
-            .args(["run", "multibox", me.to_str().unwrap(), "multiple_runs_accumulate_and_recover_specific_file", "--exact", "--nocapture"])
+            .args([
+                "run",
+                "multibox",
+                me.to_str().unwrap(),
+                "multiple_runs_accumulate_and_recover_specific_file",
+                "--exact",
+                "--nocapture",
+            ])
             .env("SBX_HOME", &home)
             .env("SBX_ADV_MULTI", &host)
             .env("SBX_ADV_MULTI_PHASE", phase)
             .output()
             .unwrap();
-        assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).contains(&format!("multi-{phase} ok")));
+        assert!(
+            run.status.success()
+                && String::from_utf8_lossy(&run.stdout).contains(&format!("multi-{phase} ok"))
+        );
     }
 
     let rec = base.join("recovered_two.txt");
@@ -1494,7 +1615,14 @@ fn block_inside_passthrough_still_blocks() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "ncfg", me.to_str().unwrap(), "block_inside_passthrough_still_blocks", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "ncfg",
+            me.to_str().unwrap(),
+            "block_inside_passthrough_still_blocks",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_NESTED_CFG", &host)
         .output()
@@ -1529,7 +1657,14 @@ fn copy_on_write_preserves_host_content_on_truncate_and_append() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "cowbox", me.to_str().unwrap(), "copy_on_write_preserves_host_content_on_truncate_and_append", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "cowbox",
+            me.to_str().unwrap(),
+            "copy_on_write_preserves_host_content_on_truncate_and_append",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_COW", &host)
         .output()
@@ -1562,7 +1697,15 @@ fn low_integrity_with_network_block_combined() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "lownet", "--low-il", me.to_str().unwrap(), "low_integrity_with_network_block_combined", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "lownet",
+            "--low-il",
+            me.to_str().unwrap(),
+            "low_integrity_with_network_block_combined",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_LOW_NET", &host)
         .output()
@@ -1579,7 +1722,10 @@ fn child_process_inherits_block_and_passthrough_rules() {
         if std::env::var_os("SBX_ADV_CHILD_ROLE").is_some() {
             assert!(fs::read(dir.join(r"secret\s.txt")).is_err(), "child read blocked file");
             assert!(!names(dir).contains(&"secret".to_string()), "child listed blocked dir");
-            assert!(fs::write(dir.join(r"open\from_child.txt"), "ok").is_ok(), "child passthrough write failed");
+            assert!(
+                fs::write(dir.join(r"open\from_child.txt"), "ok").is_ok(),
+                "child passthrough write failed"
+            );
             println!("child-cfg ok");
         } else {
             let me = std::env::current_exe().unwrap();
@@ -1613,7 +1759,14 @@ fn child_process_inherits_block_and_passthrough_rules() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "ccfg", me.to_str().unwrap(), "child_process_inherits_block_and_passthrough_rules", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "ccfg",
+            me.to_str().unwrap(),
+            "child_process_inherits_block_and_passthrough_rules",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_CHILD_CFG", &host)
         .output()
@@ -1628,8 +1781,7 @@ fn child_process_inherits_block_and_passthrough_rules() {
 fn blocks_extended_admin_named_pipes() {
     if std::env::var_os("SBX_ADV_EXT_PIPES").is_some() {
         use windows_sys::Win32::Foundation::{
-            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE,
-            INVALID_HANDLE_VALUE,
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
         for pipe in [
@@ -1668,7 +1820,14 @@ fn blocks_extended_admin_named_pipes() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "epipe", me.to_str().unwrap(), "blocks_extended_admin_named_pipes", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "epipe",
+            me.to_str().unwrap(),
+            "blocks_extended_admin_named_pipes",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_EXT_PIPES", "1")
         .output()
@@ -1722,7 +1881,14 @@ fn blocks_cross_process_open_with_write_dac_and_terminate() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "dacterm", me.to_str().unwrap(), "blocks_cross_process_open_with_write_dac_and_terminate", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "dacterm",
+            me.to_str().unwrap(),
+            "blocks_cross_process_open_with_write_dac_and_terminate",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_DAC_TARGET", std::process::id().to_string())
         .output()
@@ -1736,8 +1902,7 @@ fn blocks_cross_process_open_with_write_dac_and_terminate() {
 fn low_integrity_blocks_privileged_pipes_too() {
     if std::env::var_os("SBX_ADV_LOW_PIPE").is_some() {
         use windows_sys::Win32::Foundation::{
-            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE,
-            INVALID_HANDLE_VALUE,
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
         unsafe {
@@ -1767,7 +1932,15 @@ fn low_integrity_blocks_privileged_pipes_too() {
     let home = base.join("boxes");
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "lowpipe", "--low-il", me.to_str().unwrap(), "low_integrity_blocks_privileged_pipes_too", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "lowpipe",
+            "--low-il",
+            me.to_str().unwrap(),
+            "low_integrity_blocks_privileged_pipes_too",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_LOW_PIPE", "1")
         .output()
@@ -1796,7 +1969,14 @@ fn network_block_denies_tcp_listener_and_connect() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "tcpblk", me.to_str().unwrap(), "network_block_denies_tcp_listener_and_connect", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "tcpblk",
+            me.to_str().unwrap(),
+            "network_block_denies_tcp_listener_and_connect",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_TCPBLK", "1")
         .output()
@@ -1835,7 +2015,14 @@ fn cli_config_remove_single_rule_keeps_others() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "rmrule", me.to_str().unwrap(), "cli_config_remove_single_rule_keeps_others", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "rmrule",
+            me.to_str().unwrap(),
+            "cli_config_remove_single_rule_keeps_others",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_RM_RULE", &host)
         .output()
@@ -1882,7 +2069,14 @@ fn network_block_denies_unc_path_read() {
 
     let me = std::env::current_exe().unwrap();
     let run = Command::new(sbx_exe())
-        .args(["run", "uncblk", me.to_str().unwrap(), "network_block_denies_unc_path_read", "--exact", "--nocapture"])
+        .args([
+            "run",
+            "uncblk",
+            me.to_str().unwrap(),
+            "network_block_denies_unc_path_read",
+            "--exact",
+            "--nocapture",
+        ])
         .env("SBX_HOME", &home)
         .env("SBX_ADV_UNCBLK", "1")
         .output()
@@ -1900,10 +2094,7 @@ fn gui_script_parses_without_errors() {
         "$errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$errs); if ($errs.Count -gt 0) {{ $errs | ForEach-Object {{ Write-Error $_.Message }}; exit 1 }}",
         script.to_string_lossy().replace('\'', "''")
     );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-Command", &ps_cmd])
-        .output()
-        .unwrap();
+    let out = Command::new("powershell").args(["-NoProfile", "-Command", &ps_cmd]).output().unwrap();
     assert!(
         out.status.success(),
         "sbx-gui.ps1 parse errors:\n{}{}",

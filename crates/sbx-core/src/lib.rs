@@ -5,11 +5,11 @@ pub mod broker;
 pub mod config;
 pub mod dirinfo;
 pub mod driver_proto;
+#[cfg(windows)]
+pub mod inject;
 pub mod pe;
 pub mod registry;
 pub mod security;
-#[cfg(windows)]
-pub mod inject;
 
 /// File name suffix of a "this real file is hidden" marker.
 pub const WHITEOUT_SUFFIX: &str = ".sbxdel";
@@ -55,10 +55,9 @@ pub fn resolve_in_box(layout: &BoxLayout, path: &str, base_dir: Option<&str>) ->
     }
     let abs = if path.as_bytes().get(1) == Some(&b':') && path.as_bytes().get(2) == Some(&b'\\') {
         path.to_string()
-    } else if let Some(dir) = base_dir {
-        format!("{}\\{path}", dir.trim_end_matches('\\'))
     } else {
-        return None;
+        let dir = base_dir?;
+        format!("{}\\{path}", dir.trim_end_matches('\\'))
     };
     let NtTarget::Drive(v) = classify(&format!(r"\??\{abs}")) else { return None };
     match layout.locate(&v) {
@@ -128,10 +127,7 @@ fn is_safe_dos_device(s: &str) -> bool {
     if [r"PIPE\", r"Mailslot\"].iter().any(|p| strip_prefix_ci(s, p).is_some()) {
         return true;
     }
-    if ["NUL", "CON", "CONIN$", "CONOUT$", "AUX", "PRN"]
-        .iter()
-        .any(|d| trimmed.eq_ignore_ascii_case(d))
-    {
+    if ["NUL", "CON", "CONIN$", "CONOUT$", "AUX", "PRN"].iter().any(|d| trimmed.eq_ignore_ascii_case(d)) {
         return true;
     }
     if let Some(rest) = strip_prefix_ci(trimmed, "COM").or_else(|| strip_prefix_ci(trimmed, "LPT")) {
@@ -435,18 +431,9 @@ mod tests {
     #[test]
     fn resolves_paths_for_box_lookup() {
         let b = BoxLayout::new(r"C:\boxes\t");
-        assert_eq!(
-            resolve_in_box(&b, r"C:\apps\tool.exe", None),
-            Some(VPath::new('C', r"apps\tool.exe"))
-        );
-        assert_eq!(
-            resolve_in_box(&b, "tool.exe", Some(r"C:\apps")),
-            Some(VPath::new('C', r"apps\tool.exe"))
-        );
-        assert_eq!(
-            resolve_in_box(&b, r"C:\boxes\t\drive\C\a.exe", None),
-            Some(VPath::new('C', "a.exe"))
-        );
+        assert_eq!(resolve_in_box(&b, r"C:\apps\tool.exe", None), Some(VPath::new('C', r"apps\tool.exe")));
+        assert_eq!(resolve_in_box(&b, "tool.exe", Some(r"C:\apps")), Some(VPath::new('C', r"apps\tool.exe")));
+        assert_eq!(resolve_in_box(&b, r"C:\boxes\t\drive\C\a.exe", None), Some(VPath::new('C', "a.exe")));
         assert_eq!(resolve_in_box(&b, r"C:\boxes\t\sbx_hook.dll", None), None);
         assert_eq!(resolve_in_box(&b, "tool.exe", None), None);
     }

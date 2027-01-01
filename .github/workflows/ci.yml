@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows (x64 + x86)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (x64 + x86 MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (x64)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release (x64)
+        run: cargo build --release --workspace --target x86_64-pc-windows-msvc
+
+      - name: Build sbx-hook release (x86)
+        run: cargo build --release -p sbx-hook --target i686-pc-windows-msvc
+
+      - name: Stage sbx_hook32.dll beside release binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path target/release | Out-Null
+          Copy-Item target/i686-pc-windows-msvc/release/sbx_hook.dll target/release/sbx_hook32.dll -Force
+          if (Test-Path target/x86_64-pc-windows-msvc/release/sbx.exe) {
+            Copy-Item target/x86_64-pc-windows-msvc/release/sbx.exe target/release/sbx.exe -Force
+          }
+          if (Test-Path target/x86_64-pc-windows-msvc/release/sbx_hook.dll) {
+            Copy-Item target/x86_64-pc-windows-msvc/release/sbx_hook.dll target/release/sbx_hook.dll -Force
+          }
+
+      - name: Build default workspace (release)
+        run: cargo build --release --workspace
+
+      - name: Run all user-mode tests (release)
+        run: cargo test --release --workspace -- --nocapture

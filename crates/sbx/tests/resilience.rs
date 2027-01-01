@@ -96,12 +96,7 @@ fn corrupt_and_hostile_sbx_conf_fails_safely() {
 #[test]
 fn driver_proto_mutation_fuzz_never_panics_and_fails_closed() {
     let mut broker = BrokerState::new();
-    broker.register_process(
-        7,
-        "fuzz".to_string(),
-        BoxLayout::new(r"C:\boxes\fuzz"),
-        BoxConfig::default(),
-    );
+    broker.register_process(7, "fuzz".to_string(), BoxLayout::new(r"C:\boxes\fuzz"), BoxConfig::default());
     let seed = PolicyRequest {
         op: FilterOp::CreateOrOpen,
         pid: 7,
@@ -163,7 +158,7 @@ fn pe_parser_fuzz_never_panics_on_random_or_truncated_buffers() {
         let len = (rng.next_u64() as usize) % 512;
         let mut buf = rng.next_bytes(len);
         // Periodically give buffers a valid MZ header to reach deeper branches.
-        if buf.len() >= 2 && rng.next_u64() % 3 == 0 {
+        if buf.len() >= 2 && rng.next_u64().is_multiple_of(3) {
             buf[0] = b'M';
             buf[1] = b'Z';
         }
@@ -177,12 +172,7 @@ fn pe_parser_fuzz_never_panics_on_random_or_truncated_buffers() {
 #[test]
 fn framed_stream_handles_zero_length_and_mixed_frames_without_desync() {
     let mut broker = BrokerState::new();
-    broker.register_process(
-        50,
-        "frame".to_string(),
-        BoxLayout::new(r"C:\boxes\frame"),
-        BoxConfig::default(),
-    );
+    broker.register_process(50, "frame".to_string(), BoxLayout::new(r"C:\boxes\frame"), BoxConfig::default());
 
     let mut inbound = Vec::new();
     // Zero-length frame -> malformed -> Deny.
@@ -312,8 +302,10 @@ fn multi_box_lifecycle_and_nonzero_exit_containment() {
     // Box A: run a batch script that writes a file and exits with non-zero code 42
     // (avoids `cmd.exe /c` backslash-escaped quote parsing quirks).
     let bat = base.join("crash.cmd");
-    fs::write(&bat, format!("@echo off\r\necho crashed-payload> \"{}\"\r\nexit /b 42\r\n", target.display())).unwrap();
-    let (code, out, err) = run_sbx(&home, &["run", "res_a", r"C:\Windows\System32\cmd.exe", "/c", bat.to_str().unwrap()]);
+    fs::write(&bat, format!("@echo off\r\necho crashed-payload> \"{}\"\r\nexit /b 42\r\n", target.display()))
+        .unwrap();
+    let (code, out, err) =
+        run_sbx(&home, &["run", "res_a", r"C:\Windows\System32\cmd.exe", "/c", bat.to_str().unwrap()]);
     assert_eq!(code, Some(42), "expected exit code 42 to propagate from boxed process: {out}{err}");
     assert!(!target.exists(), "crashing boxed process leaked file to host");
 
@@ -322,7 +314,8 @@ fn multi_box_lifecycle_and_nonzero_exit_containment() {
 
     // Recover refuses overwrite without --force, succeeds with --force.
     fs::write(&rec, "existing").unwrap();
-    let (code, _, err) = run_sbx(&home, &["recover", "res_a", target.to_str().unwrap(), rec.to_str().unwrap()]);
+    let (code, _, err) =
+        run_sbx(&home, &["recover", "res_a", target.to_str().unwrap(), rec.to_str().unwrap()]);
     assert_ne!(code, Some(0));
     assert!(err.contains("--force"), "expected --force hint, got: {err}");
     let (code, _, _) =
@@ -359,7 +352,8 @@ fn recover_handles_missing_box_and_missing_file_cleanly() {
     assert!(!dest.exists());
 
     assert_eq!(run_sbx(&home, &["config", "empty", "block", r"C:\Secret"]).0, Some(0));
-    let (code, _, err) = run_sbx(&home, &["recover", "empty", r"C:\Temp\missing.txt", dest.to_str().unwrap()]);
+    let (code, _, err) =
+        run_sbx(&home, &["recover", "empty", r"C:\Temp\missing.txt", dest.to_str().unwrap()]);
     assert_ne!(code, Some(0));
     assert!(err.contains("has no file"), "unexpected error: {err}");
     assert!(!dest.exists());

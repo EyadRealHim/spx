@@ -1,0 +1,33 @@
+# M4.4 shared policy test vectors
+# Format: block_net|path|op|expected_action
+# Fixed box rules used by both C and Rust runners:
+#   box_root    = C:\Boxes\b1
+#   block       = C:\Secret, C:\Shared\Locked
+#   passthrough = C:\Shared
+
+0|C:\Work\note.txt|read|allow
+0|C:\Work\note.txt|write|redirect
+0|C:\Work\note.txt|delete|redirect
+0|C:\Work\note.txt|setinfo|redirect
+0|C:\Secret\key.pem|read|deny
+0|C:\Secret\key.pem|write|deny
+0|C:\Secret2\ok.txt|write|redirect
+0|C:\Shared\data.txt|write|allow
+0|C:\Shared\Locked\file.txt|read|deny
+0|C:\Shared\Locked\file.txt|write|deny
+0|C:\Boxes\b1\sbx.conf|write|deny
+0|C:\Boxes\b1\sbx.log|write|deny
+0|C:\Boxes\b1\sbx_hook.dll|write|deny
+0|C:\Boxes\b1\deleted\C\x.txt|write|deny
+0|C:\Work\..\Secret\key.pem|read|deny
+0|C:\Work\.. \evil.txt|write|deny
+0|\\?\BootPartition\Windows\Temp\x.txt|write|deny
+0|\Device\BootDevice\Users\Public\x.txt|write|deny
+0|\Sessions\0\DosDevices\00000000-0001\Global\C:\x.txt|write|deny
+0|\??\COM10|write|allow
+0|\??\NUL|write|allow
+0|\Device\NamedPipe\mojo.123|write|allow
+0|\Device\Mup\server\share\a.txt|read|allow
+0|\Device\Mup\server\share\a.txt|write|deny
+1|\Device\Mup\server\share\a.txt|read|deny
+1|\??\UNC\server\share\a.txt|read|deny

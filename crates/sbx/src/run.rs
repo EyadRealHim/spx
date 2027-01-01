@@ -5,6 +5,12 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::{
+    AllocateAndInitializeSid, CreateRestrictedToken, DuplicateTokenEx, FreeSid, GetSidLengthRequired,
+    SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel, TokenPrimary, DISABLE_MAX_PRIVILEGE,
+    SID_AND_ATTRIBUTES, SID_IDENTIFIER_AUTHORITY, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
+    TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -14,17 +20,10 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
-use windows_sys::Win32::Security::{
-    AllocateAndInitializeSid, CreateRestrictedToken, DuplicateTokenEx, FreeSid,
-    GetSidLengthRequired, SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel,
-    TokenPrimary, DISABLE_MAX_PRIVILEGE, SID_AND_ATTRIBUTES, SID_IDENTIFIER_AUTHORITY,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL,
-    TOKEN_QUERY,
-};
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
-    ResumeThread, TerminateProcess, WaitForSingleObject, CREATE_SUSPENDED, INFINITE,
-    PROCESS_INFORMATION, STARTUPINFOW,
+    ResumeThread, TerminateProcess, WaitForSingleObject, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION,
+    STARTUPINFOW,
 };
 
 use sbx_core::pe::{self, Arch};
@@ -64,14 +63,15 @@ fn last_error(what: &str) -> String {
 }
 
 /// Copy one hook DLL into the box and return its canonical NUL-terminated path.
-fn install_one_dll(root: &Path, name: &str, expected: Arch, required: bool) -> Result<Option<Vec<u16>>, String> {
+fn install_one_dll(
+    root: &Path,
+    name: &str,
+    expected: Arch,
+    required: bool,
+) -> Result<Option<Vec<u16>>, String> {
     let source = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(name);
     if !source.exists() {
-        return if required {
-            Err(format!("cannot find {}", source.display()))
-        } else {
-            Ok(None)
-        };
+        return if required { Err(format!("cannot find {}", source.display())) } else { Ok(None) };
     }
     let bytes = std::fs::read(&source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
     if let Some(actual) = pe::parse_pe_arch(&bytes) {
@@ -102,7 +102,9 @@ fn install_one_dll(root: &Path, name: &str, expected: Arch, required: bool) -> R
 
 /// Put copies of the hook DLLs in the box (`sbx_hook.dll` required for x64,
 /// `sbx_hook32.dll` optional for 32-bit WoW64 processes).
-fn install_dlls(root: &Path) -> Result<(Option<Vec<u16>>, Option<Vec<u16>>), String> {
+type HookDllPaths = (Option<Vec<u16>>, Option<Vec<u16>>);
+
+fn install_dlls(root: &Path) -> Result<HookDllPaths, String> {
     let dll_64 = install_one_dll(root, DLL_64, Arch::X64, true)?;
     let dll_32 = install_one_dll(root, DLL_32, Arch::X86, false)?;
     Ok((dll_64, dll_32))
@@ -176,11 +178,9 @@ fn own_profile(root: &Path, browser: &str) -> Result<String, String> {
     Ok(format!(r"--user-data-dir={local}\sbx\profiles\{name}\{browser}"))
 }
 
-
 /// Create a primary token lowered to Low Mandatory Integrity Level (S-1-16-4096).
 /// When used with `CreateProcessAsUserW`, the Windows kernel itself denies writes
 /// to Medium-IL files, folders, and registry keys even if user-mode hooks are bypassed.
-
 /// Lower an existing token's Mandatory Integrity Level to Low (S-1-16-4096).
 unsafe fn set_token_low_il(token: HANDLE) -> Result<(), String> {
     const SE_GROUP_INTEGRITY: u32 = 0x0000_0020;
@@ -202,16 +202,10 @@ unsafe fn set_token_low_il(token: HANDLE) -> Result<(), String> {
     {
         return Err(last_error("creating low-integrity SID"));
     }
-    let tml = TOKEN_MANDATORY_LABEL {
-        Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY },
-    };
+    let tml =
+        TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY } };
     let size = size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetSidLengthRequired(1);
-    let ok = SetTokenInformation(
-        token,
-        TokenIntegrityLevel,
-        std::ptr::from_ref(&tml).cast(),
-        size,
-    );
+    let ok = SetTokenInformation(token, TokenIntegrityLevel, std::ptr::from_ref(&tml).cast(), size);
     FreeSid(sid);
     if ok == 0 {
         return Err(last_error("setting low integrity level"));
@@ -282,6 +276,31 @@ unsafe fn create_low_il_token() -> Result<HANDLE, String> {
     Ok(low_token)
 }
 
+/// Label only the box's writable shadow directories (`drive` and `deleted`) as
+/// Low Mandatory Integrity Level (`(OI)(CI)L`, inherited by new files/subfolders)
+/// so a `--low-il` process can save inside its own box while `sbx.conf`, the
+/// box root, and the hook DLLs stay protected at Medium IL.
+fn label_writable_box_low_il(root: &Path) -> Result<(), String> {
+    for sub in ["drive", "deleted"] {
+        let dir = root.join(sub);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let out = std::process::Command::new("icacls")
+            .arg(&dir)
+            .args(["/setintegritylevel", "(OI)(CI)L", "/Q"])
+            .output()
+            .map_err(|e| format!("cannot run icacls on {}: {e}", dir.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "icacls failed for {}: {}",
+                dir.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u32, String> {
     let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     match sbx_core::handoff(program, &args.iter().map(String::as_str).collect::<Vec<_>>()) {
@@ -332,6 +351,7 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
         let mut process: PROCESS_INFORMATION = std::mem::zeroed();
         let mut lowered_after_spawn = false;
         let started = if low_il {
+            label_writable_box_low_il(root)?;
             eprintln!("sbx: running with Low Integrity token (kernel-enforced write restrictions)");
             let token = create_low_il_token()?;
             let ok = CreateProcessAsUserW(
@@ -351,7 +371,9 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
             CloseHandle(token);
             if ok != 0 {
                 ok
-            } else if err == 1314 /* ERROR_PRIVILEGE_NOT_HELD */ {
+            } else if err == 1314
+            /* ERROR_PRIVILEGE_NOT_HELD */
+            {
                 lowered_after_spawn = true;
                 CreateProcessW(
                     app_ptr,
@@ -402,7 +424,8 @@ pub fn run(root: &Path, program: &str, args: &[&str], low_il: bool) -> Result<u3
                     .map_err(str::to_string)
             }
         } else {
-            sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref()).map_err(str::to_string)
+            sbx_core::inject::inject_pair(process.hProcess, dll_64.as_deref(), dll_32.as_deref())
+                .map_err(str::to_string)
         };
         if let Err(e) = contained {
             TerminateProcess(process.hProcess, 1);

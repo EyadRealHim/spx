@@ -36,7 +36,7 @@ pub fn parse(buf: &[u8], class: u32) -> Vec<Record> {
         let Some(next) = read_u32(rec, 0) else { break };
         let Some(len) = read_u32(rec, len_at) else { break };
         let Some(raw) = rec.get(name_at..name_at + len) else { break };
-        let wide: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let wide: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         out.push(Record { name: String::from_utf16_lossy(&wide), bytes: rec[..name_at + len].to_vec() });
         if next == 0 {
             break;

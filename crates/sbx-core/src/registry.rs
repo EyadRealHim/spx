@@ -3,7 +3,7 @@
 //! Maps real NT registry paths such as:
 //! - `\REGISTRY\MACHINE\SOFTWARE\Foo`
 //! - `\REGISTRY\USER\S-1-5-21-...\Software\Bar`
-//! into a box-private shadow subtree under the user's own hive, e.g.:
+//!   into a box-private shadow subtree under the user's own hive, e.g.:
 //! - `\REGISTRY\USER\S-1-5-21-...\Software\sbx\boxes\<box>\MACHINE\SOFTWARE\Foo`
 //! - `\REGISTRY\USER\S-1-5-21-...\Software\sbx\boxes\<box>\USER\S-1-5-21-...\Software\Bar`
 //!
@@ -22,8 +22,14 @@ pub const WRITE_OWNER: u32 = 0x0008_0000;
 pub const GENERIC_ALL: u32 = 0x1000_0000;
 pub const GENERIC_WRITE: u32 = 0x4000_0000;
 
-pub const WRITE_ACCESS: u32 =
-    KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_CREATE_LINK | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
+pub const WRITE_ACCESS: u32 = KEY_SET_VALUE
+    | KEY_CREATE_SUB_KEY
+    | KEY_CREATE_LINK
+    | DELETE
+    | WRITE_DAC
+    | WRITE_OWNER
+    | GENERIC_ALL
+    | GENERIC_WRITE;
 
 /// Does `access` request permission to modify a registry key or its values?
 pub fn wants_write(access: u32) -> bool {

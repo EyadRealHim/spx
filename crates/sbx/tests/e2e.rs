@@ -7,10 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
@@ -139,12 +137,10 @@ fn probe(dir: &Path) {
     let box_exe = dir.join("box_only.exe");
     let me = std::env::current_exe().unwrap();
     check!(fs::copy(&me, &box_exe).is_ok());
-    let box_run = Command::new(&box_exe)
-        .args([TEST, "--exact", "--nocapture"])
-        .env("SBX_E2E_CHILD", "1")
-        .output();
-    check!(box_run.is_ok_and(|o| o.status.success()
-        && String::from_utf8_lossy(&o.stdout).contains("box-only ok")));
+    let box_run =
+        Command::new(&box_exe).args([TEST, "--exact", "--nocapture"]).env("SBX_E2E_CHILD", "1").output();
+    check!(box_run
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("box-only ok")));
 
     // P2.4: 8.3 short names map to the same boxed file as their long names.
     let long_file = dir.join("long_filename_for_short_test.txt");
@@ -155,10 +151,8 @@ fn probe(dir: &Path) {
             if w.is_err() || r.as_deref().ok() != Some("via_short") {
                 let r_short = fs::read_to_string(&short_path);
                 let expanded = long_name(&short_path);
-                let matches: Vec<String> = names(dir)
-                    .into_iter()
-                    .filter(|n| n.to_ascii_lowercase().starts_with("long"))
-                    .collect();
+                let matches: Vec<String> =
+                    names(dir).into_iter().filter(|n| n.to_ascii_lowercase().starts_with("long")).collect();
                 failures.push(format!(
                     "8.3 mismatch: short={short_path} expanded={expanded:?} long={} write={w:?} read_long={r:?} read_short={r_short:?} listing={matches:?}",
                     long_file.display()
@@ -393,15 +387,9 @@ fn list_then_dup_close(dir: &Path) -> bool {
         ) != 0;
         let mut dup: HANDLE = std::ptr::null_mut();
         let me = GetCurrentProcess();
-        let dup_ok = DuplicateHandle(
-            me,
-            handle,
-            me,
-            &mut dup,
-            0,
-            0,
-            DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE,
-        ) != 0;
+        let dup_ok =
+            DuplicateHandle(me, handle, me, &mut dup, 0, 0, DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE)
+                != 0;
         if dup_ok && !dup.is_null() {
             CloseHandle(dup);
         }
@@ -523,7 +511,12 @@ fn stress_multi_process_and_concurrency() {
             }
         }
 
-        assert!(failures.is_empty(), "stress probe ({} failure(s)):\n{}", failures.len(), failures.join("\n"));
+        assert!(
+            failures.is_empty(),
+            "stress probe ({} failure(s)):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
         println!("stress ok");
         return;
     }
@@ -616,7 +609,12 @@ fn blocks_escape_attempts_and_box_tampering() {
             }
         }
 
-        assert!(failures.is_empty(), "escape probe ({} failure(s)):\n{}", failures.len(), failures.join("\n"));
+        assert!(
+            failures.is_empty(),
+            "escape probe ({} failure(s)):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
         println!("escape ok");
         return;
     }
