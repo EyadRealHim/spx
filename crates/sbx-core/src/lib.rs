@@ -134,7 +134,7 @@ fn is_safe_dos_device(s: &str) -> bool {
         return true;
     }
     if let Some(rest) = strip_prefix_ci(trimmed, "COM").or_else(|| strip_prefix_ci(trimmed, "LPT")) {
-        return rest.len() == 1 && matches!(rest.as_bytes()[0], b'1'..=b'9');
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
     }
     false
 }
@@ -149,9 +149,19 @@ pub fn classify(path: &str) -> NtTarget {
         {
             return NtTarget::Network;
         }
-        // `\SystemRoot` is another name for the Windows folder.
-        if strip_prefix_ci(path, r"\Device\Harddisk").is_some()
-            || strip_prefix_ci(path, r"\SystemRoot").is_some()
+        // `\SystemRoot` is another name for the Windows folder, and
+        // `\Device\BootDevice` / `BootPartition` / `SystemPartition` / `Harddisk`
+        // / `Volume` alias real volumes through the native API.
+        if [
+            r"\Device\Harddisk",
+            r"\Device\BootDevice",
+            r"\Device\BootPartition",
+            r"\Device\SystemPartition",
+            r"\Device\Volume",
+            r"\SystemRoot",
+        ]
+        .iter()
+        .any(|p| strip_prefix_ci(path, p).is_some())
         {
             return NtTarget::RawVolume;
         }
@@ -499,6 +509,12 @@ mod tests {
             r"\??\SystemPartition\evil.bin",
             r"\GLOBAL??\HarddiskVolumeShadowCopy1\secret.txt",
             r"\\?\C:relative.txt",
+            r"\Device\BootDevice\Users\Public\x.txt",
+            r"\Device\BootPartition\Windows\Temp\x.txt",
+            r"\Device\SystemPartition\evil.bin",
+            r"\Device\Volume{1234}\secret.txt",
+            r"\??\COM",
+            r"\??\COM1a",
         ] {
             assert_eq!(classify(raw), NtTarget::RawVolume, "expected RawVolume for {raw}");
         }
@@ -507,7 +523,10 @@ mod tests {
             r"\??\NUL",
             r"\??\CON",
             r"\??\COM1",
+            r"\??\COM10",
+            r"\\?\COM12",
             r"\??\LPT1",
+            r"\??\LPT10",
             r"\??\PIPE\mojo.123",
             r"\??\Mailslot\test",
         ] {
